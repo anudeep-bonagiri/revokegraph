@@ -25,6 +25,33 @@ function ftQuery(text: string): string {
   return words.length ? words : '*';
 }
 
+/**
+ * Resolve what the model passed (an id like "svc-checkout" OR a name like
+ * "checkout-api", "Ada Okafor", "Crust") to an entity id. Weaker models often
+ * pass names; failing on that made them give up (see `npm run bench`).
+ * Unknown refs come back with full-text suggestions so the model can retry.
+ */
+function resolveRef(ref: string): { id: string } | { error: string } {
+  const [hit] = read(
+    `MATCH (e:Entity) WHERE e.id = $r OR toLower(e.name) = toLower($r) OR toLower(e.title) = toLower($r)
+     RETURN e.id AS id LIMIT 1`,
+    { r: ref.trim() },
+  );
+  if (hit) return { id: hit['id'] as string };
+  const suggestions = read(
+    `MATCH (e:Entity) SEARCH e IN (FULLTEXT INDEX entity_text FOR $q LIMIT 5) SCORE AS score
+     RETURN e.id AS id, e.name AS name`,
+    { q: ftQuery(ref) },
+  );
+  return {
+    error:
+      `No entity matches "${ref}".` +
+      (suggestions.length
+        ? ` Did you mean: ${suggestions.map((x) => `${x['name']} (${x['id']})`).join(', ')}?`
+        : ' Use findEntities to look it up.'),
+  };
+}
+
 // ---------------------------------------------------------------- describeGraph
 export const describeGraph = createTool({
   id: 'describeGraph',
@@ -169,11 +196,14 @@ export const exploreNeighborhood = createTool({
     'Show everything directly connected to an entity: owners, dependencies, dependents, incidents, responders, runbooks, ' +
     'on-call people. Set includeDocs to also list documents that mention it.',
   inputSchema: z.object({
-    id: z.string().describe('Entity id, e.g. "svc-checkout", "team-crust", "p-ada", "INC-104", "rb-kafka-lag"'),
+    id: z.string().describe('Entity id or name, e.g. "svc-checkout" or "checkout-api", "team-crust" or "Crust", "Ada Okafor", "INC-104"'),
     includeDocs: z.boolean().default(false),
     limit: z.number().int().min(1).max(100).default(40),
   }),
-  execute: async ({ id, includeDocs, limit }) => {
+  execute: async ({ id: ref, includeDocs, limit }) => {
+    const resolved = resolveRef(ref);
+    if ('error' in resolved) return resolved;
+    const { id } = resolved;
     const [self] = read(
       `MATCH (n:Entity {id: $id}) RETURN n AS entity, [x IN labels(n) WHERE x <> 'Entity'][0] AS type`,
       { id },
@@ -204,11 +234,16 @@ export const findConnection = createTool({
     'Find the shortest path between two entities through the domain graph (ownership, dependencies, incidents, ' +
     'responders, runbooks). Great for "how is X related to Y" questions.',
   inputSchema: z.object({
-    fromId: z.string(),
-    toId: z.string(),
+    fromId: z.string().describe('Entity id or name'),
+    toId: z.string().describe('Entity id or name'),
     maxHops: z.number().int().min(1).max(8).default(6),
   }),
-  execute: async ({ fromId, toId, maxHops }) => {
+  execute: async ({ fromId: fromRef, toId: toRef, maxHops }) => {
+    const from = resolveRef(fromRef);
+    if ('error' in from) return from;
+    const to = resolveRef(toRef);
+    if ('error' in to) return to;
+    const [fromId, toId] = [from.id, to.id];
     const rows = read(
       `MATCH p = shortestPath((a:Entity {id: $a})-[*..${maxHops}]-(b:Entity {id: $b}))
        WHERE all(n IN nodes(p) WHERE n:Entity)
@@ -250,9 +285,13 @@ export const whoIsOnCall = createTool({
     'Who is on call RIGHT NOW for the teams that own the given services, teams or incidents. An incident id ' +
     'expands to its root-cause and impacted services. This is current on-call (ON_CALL_FOR), not past responders.',
   inputSchema: z.object({
-    ids: z.array(z.string()).min(1).describe('Service, team or incident ids, e.g. ["INC-104"], ["svc-kafka", "svc-oven"] or ["team-dough"]'),
+    ids: z.array(z.string()).min(1).describe('Service, team or incident ids or names, e.g. ["INC-104"], ["checkout-api"], ["svc-kafka", "svc-oven"] or ["Dough"]'),
   }),
-  execute: async ({ ids }) => {
+  execute: async ({ ids: refs }) => {
+    const resolved = refs.map((r) => ({ ref: r, ...resolveRef(r) }));
+    const ids = resolved.flatMap((r) => ('id' in r ? [r.id] : []));
+    const unresolved = resolved.flatMap((r) => ('error' in r ? [r.error] : []));
+    if (ids.length === 0) return { teams: [], unresolved };
     const rows = read(
       `UNWIND $ids AS id
        MATCH (x:Entity {id: id})
@@ -268,7 +307,7 @@ export const whoIsOnCall = createTool({
        ORDER BY team`,
       { ids },
     );
-    return { teams: rows };
+    return unresolved.length ? { teams: rows, unresolved } : { teams: rows };
   },
 });
 

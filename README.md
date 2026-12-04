@@ -108,7 +108,7 @@ Every domain node also has the `:Entity` label plus `id` and `name`. Indexes: fu
 | --- | --- |
 | `OLLAMA_ENDPOINT=http://localhost:11434/v1` (+ `OLLAMA_MODEL`) | Local model, no key. Use one that's good at tool calls, e.g. `qwen3:8b`. |
 | `OPENAI_BASE_URL` (+ `OPENAI_API_KEY`) | Any OpenAI-compatible endpoint. **Nasiko sets this for deployed agents.** |
-| `MODEL=openai/gpt-5-mini` (default) | Any [Mastra model-router](https://mastra.ai/models) id, e.g. `anthropic/claude-sonnet-4-5` with `ANTHROPIC_API_KEY`. |
+| `MODEL=openai/gpt-5-mini` (default, with `REASONING_EFFORT=low`) | Any [Mastra model-router](https://mastra.ai/models) id, e.g. `anthropic/claude-sonnet-4-5` with `ANTHROPIC_API_KEY`. |
 
 ### L3: Durable execution (Diagrid Catalyst + Dapr)
 
@@ -251,7 +251,7 @@ src/
 
 - **Swap the domain.** Replace `data/seed/entities.json` and `data/docs/`, adjust the labels in `build-graph.ts`, run `npm run graph:build`, and update `INSTRUCTIONS` in `src/agent.ts` and `AgentCard.json`.
 - **Real embeddings.** `EMBEDDER=openai npm run graph:build`. The embedder is recorded in the graph, and the search tool uses the same one at query time. The default `hash` embedder is a deterministic bag-of-words toy so everything runs offline. Beat it.
-- **Benchmark before and after.** `npm run bench` asks five standard questions, checks each answer for the facts it must contain, and prints time, steps, tokens and a score per model. Compare models with `npm run bench -- openai/gpt-4.1-mini openai/gpt-5-mini@low` (`@low` etc. sets reasoning effort), and add your own questions in `scripts/bench.ts`. A first run here: `gpt-5-mini@low` scored 5/5 at a ~14 s median, and `gpt-4.1-mini` 1/5 at ~5 s (it passed names where tools expect ids, then gave up on empty results).
+- **Benchmark before and after.** `npm run bench` asks five standard questions, checks each answer for the facts it must contain, and prints time, steps, tokens and a score per model. Compare models with `npm run bench -- openai/gpt-4.1-mini openai/gpt-5-mini@low` (`@low` etc. sets reasoning effort), and add your own questions in `scripts/bench.ts`. Here, `gpt-5-mini@low` scores 4–5/5 at a ~10–14 s median (vs ~45 s at its default reasoning effort); `gpt-4.1-mini` is ~5 s and went from 1/5 to 2/5 (49% → 82% of facts) once the tools accepted names as well as ids. Both sometimes stop at direct dependents on the blast-radius question: a dedicated `blastRadius` tool would be a good riff.
 - **Add a tool.** Copy `exploreNeighborhood`, change the Cypher, then add it to `graphTools`. Keep outputs small: they go into the context window and, in durable mode, into a workflow checkpoint.
 
 See **[IDEAS.md](IDEAS.md)** for hack prompts.

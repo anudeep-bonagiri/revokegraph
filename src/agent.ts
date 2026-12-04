@@ -4,7 +4,7 @@
  */
 import { Agent } from '@mastra/core/agent';
 
-import { resolveModel } from './model';
+import { reasoningProviderOptions, resolveModel } from './model';
 import { graphTools } from './tools/graph-tools';
 
 export const AGENT_NAME = process.env['AGENT_NAME'] ?? 'graph-sre-agent';
@@ -28,6 +28,9 @@ How to work:
    responders if you mention them.
 6. Distinguish a postmortem's "Root cause" section from its "Contributing factors".
 
+If a tool returns nothing or an error, don't conclude the graph lacks the answer: look the
+name up with findEntities, fix the query, or try another tool first.
+
 Answer concisely. Don't invent links. Only offer follow-up actions you have tools for. Cite incident ids, document titles and service names you relied on.
 If the graph doesn't contain the answer, say so.
 `.trim();
@@ -40,5 +43,8 @@ export function createAgent(): Agent {
     instructions: INSTRUCTIONS,
     model: resolveModel(),
     tools: graphTools,
+    // Reasoning effort for gpt-5 / o-series models (REASONING_EFFORT, default low).
+    // `npm run bench` showed low effort ~3x faster than the default, same score.
+    defaultOptions: { providerOptions: reasoningProviderOptions() },
   });
 }
