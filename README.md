@@ -173,6 +173,7 @@ Self-hosting instead? `git clone https://github.com/Nasiko-Labs/nasiko && docker
 | Crash loop with `GLIBC_2.39 not found` | Base image too old for Relate's x86 library. Keep `node:22-trixie-slim` |
 | Crash loop with `mkdir '/tmp/tsx-…'` | Nasiko runs the container as another user (65534) on a read-only filesystem, and `tsx` needs a writable cache. The image compiles to `dist/server.mjs` and runs plain `node` |
 | Every graph tool returns `internal error` | The graph file isn't readable by that user. The Dockerfile `chmod -R a+rX /app`s, and the agent logs `[graph] OK …` or `[graph] FAILED …` at boot |
+| Old warnings look current in `nasiko logs` / the console | Nasiko stamps raw container output with the time it was *fetched*, and lists newest first. Trust the agent's own `[2026-…Z]` prefix on each line; every search also logs `[searchKnowledge] mode=vector+fulltext` or `mode=fulltext only` |
 | `agent finished with status …`, or an empty answer | Check `nasiko logs`: each turn logs `[turn] step N: <tools>` and `[turn] finish=…` |
 | `Today's free model calls are used up` | Step 3. Creating a config isn't enough: **attach** it (`nasiko llm-config attach graph-sre-agent my-openai`) or `set-default` it. `nasiko llm-config get graph-sre-agent` should say `source: attached` |
 | The agent page says "No config … platform key" | Same as above: the config exists but isn't attached |

@@ -75,7 +75,11 @@ export const searchKnowledge = createTool({
     query: z.string().describe('Natural-language search query'),
     k: z.number().int().min(1).max(10).default(5).describe('How many chunks to return'),
   }),
-  outputSchema: z.object({ hits: z.array(hitSchema), note: z.string().optional() }),
+  outputSchema: z.object({
+    hits: z.array(hitSchema),
+    mode: z.enum(['vector+fulltext', 'fulltext only']),
+    note: z.string().optional(),
+  }),
   execute: async ({ query, k }) => {
     const pool = Math.max(k * 3, 10);
 
@@ -99,7 +103,7 @@ export const searchKnowledge = createTool({
       );
     } catch (err) {
       note = `vector search unavailable (${meta.embedder} embedder: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}); full-text only`;
-      console.warn(`[searchKnowledge] ${note}`);
+      console.warn(`[searchKnowledge] embedding failed, falling back to full-text: ${note}`);
     }
 
     // Reciprocal-rank fusion (k=60). Relate can also do this server-side with
@@ -109,7 +113,11 @@ export const searchKnowledge = createTool({
       list.forEach((r, rank) => fused.set(r['id'] as string, (fused.get(r['id'] as string) ?? 0) + 1 / (60 + rank + 1)));
     }
     const top = [...fused.entries()].sort((a, b) => b[1] - a[1]).slice(0, k);
-    if (top.length === 0) return { hits: [], note };
+    const mode: 'vector+fulltext' | 'fulltext only' = note ? 'fulltext only' : 'vector+fulltext';
+    console.log(
+      `[searchKnowledge] mode=${mode} embedder=${meta.embedder} lexical=${lexical.length} vector=${semantic.length} hits=${top.length}`,
+    );
+    if (top.length === 0) return { hits: [], mode, note };
 
     const rows = read(
       `UNWIND $ids AS cid
@@ -122,6 +130,7 @@ export const searchKnowledge = createTool({
     );
     const byId = new Map(rows.map((r) => [r['chunkId'] as string, r]));
     return {
+      mode,
       note,
       hits: top
         .map(([id, score]) => ({ ...(byId.get(id) as Row), score: Math.round(score * 10000) / 10000 }))

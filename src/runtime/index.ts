@@ -54,8 +54,8 @@ function logTurn(res: { steps?: unknown[]; finishReason?: unknown; text?: string
     const notes = (step.toolResults ?? [])
       .map((t) => t.payload?.result ?? t.result)
       .flatMap((out) => {
-        const o = out as { hits?: unknown[]; note?: string } | undefined;
-        return o && Array.isArray(o.hits) ? [`hits=${o.hits.length}${o.note ? ` (${o.note})` : ''}`] : [];
+        const o = out as { hits?: unknown[]; mode?: string } | undefined;
+        return o && Array.isArray(o.hits) ? [`hits=${o.hits.length} mode=${o.mode ?? '?'}`] : [];
       });
     console.log(
       `[turn] step ${i + 1}: ${tools.length ? tools.join(', ') : '(answer)'}` +

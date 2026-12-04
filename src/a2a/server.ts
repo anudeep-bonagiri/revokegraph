@@ -15,6 +15,7 @@
  * `legacyCompat` makes one endpoint answer both.
  */
 import '../env';
+import './timestamps';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
