@@ -284,7 +284,7 @@ What we learned:
   - **Never return nothing.** A failed embedding falls back to full-text search (`mode=fulltext only`), and a turn that runs out of steps gets one final tool-free call to answer from what it found.
 - **Choosing a setup:** for live demos and chat UIs, use a fast model with strong tools (`gpt-4.1-mini`). For best answers at reasonable speed, use `gpt-5-mini@low` (the default). Default reasoning effort rarely paid off here. Re-run the bench when you change tools, instructions or the graph.
 
-## Known limitations
+## 🎓 A Teachable Moment & Known limitations
 
 - **Blast radius misses indirect dependents.** Ask "If redis-sessions goes down, what breaks?" and both `gpt-5-mini@low` and `gpt-4.1-mini` usually list only the services that depend on it **directly** (auth-svc, promo-engine). They miss storefront-web and checkout-api, which depend on it **through** those. The correct answer needs a variable-length traversal (`<-[:DEPENDS_ON*1..3]-`), and at low effort the model doesn't write that Cypher itself. This is a perfect candidate for a **dedicated tool**: try building `blastRadius` with your coding agent, then check it with `npm run bench` (the `blast` question). A working version is on the [`blast-tool`](../../tree/blast-tool) branch (it takes `gpt-5-mini@low` to 5/5).
 
