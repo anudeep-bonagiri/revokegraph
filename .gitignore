@@ -1,0 +1,7 @@
+node_modules/
+.env
+.nasiko/
+*.log
+.DS_Store
+# The graph is committed on purpose (data/orbital.rl). Ignore your experiments:
+data/*.scratch.rl

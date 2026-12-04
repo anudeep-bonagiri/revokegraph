@@ -1,0 +1,120 @@
+{
+  "_comment": "Orbital Pizza — a fictional pizza-delivery platform. Swap this file (and data/docs/) for your own domain, then run `npm run graph:build`.",
+  "teams": [
+    { "id": "team-crust", "name": "Crust", "description": "Owns checkout and payments: everything between 'add to cart' and 'charged'.", "channel": "#team-crust" },
+    { "id": "team-dough", "name": "Dough", "description": "Kitchen systems: oven scheduling, inventory and the make-line displays.", "channel": "#team-dough" },
+    { "id": "team-wheels", "name": "Wheels", "description": "Delivery logistics: driver dispatch, routing and ETA prediction.", "channel": "#team-wheels" },
+    { "id": "team-platform", "name": "Platform", "description": "Shared infrastructure: auth, event bus, databases, caches and notifications.", "channel": "#team-platform" },
+    { "id": "team-web", "name": "Web", "description": "Customer-facing storefront, menu catalog and the mobile backend-for-frontend.", "channel": "#team-web" }
+  ],
+  "people": [
+    { "id": "p-ada", "name": "Ada Okafor", "role": "Staff Engineer", "team": "team-crust", "onCall": true },
+    { "id": "p-bram", "name": "Bram Lindqvist", "role": "Engineer", "team": "team-crust", "onCall": false },
+    { "id": "p-chen", "name": "Chen Wei", "role": "Engineering Manager", "team": "team-dough", "onCall": false },
+    { "id": "p-dolores", "name": "Dolores Ruiz", "role": "Senior Engineer", "team": "team-dough", "onCall": true },
+    { "id": "p-emeka", "name": "Emeka Nwosu", "role": "Senior Engineer", "team": "team-wheels", "onCall": true },
+    { "id": "p-fatima", "name": "Fatima Haddad", "role": "Engineer", "team": "team-wheels", "onCall": false },
+    { "id": "p-gus", "name": "Gus Thorne", "role": "SRE", "team": "team-platform", "onCall": true },
+    { "id": "p-hana", "name": "Hana Sato", "role": "Principal Engineer", "team": "team-platform", "onCall": false },
+    { "id": "p-ivan", "name": "Ivan Petrov", "role": "Engineer", "team": "team-web", "onCall": true },
+    { "id": "p-jo", "name": "Jo Mbeki", "role": "Product Engineer", "team": "team-web", "onCall": false }
+  ],
+  "services": [
+    { "id": "svc-storefront", "name": "storefront-web", "tier": 1, "language": "TypeScript", "team": "team-web", "description": "Next.js storefront where customers browse the menu and place orders." },
+    { "id": "svc-menu", "name": "menu-catalog", "tier": 2, "language": "Go", "team": "team-web", "description": "Menu items, prices, regional availability and topping combinations." },
+    { "id": "svc-checkout", "name": "checkout-api", "tier": 1, "language": "Kotlin", "team": "team-crust", "description": "Builds carts into orders, applies promo codes and hands off to payments." },
+    { "id": "svc-payments", "name": "payments-gateway", "tier": 1, "language": "Java", "team": "team-crust", "description": "Wraps the external card processor; idempotent charge and refund API." },
+    { "id": "svc-promo", "name": "promo-engine", "tier": 2, "language": "Python", "team": "team-crust", "description": "Evaluates promo codes and loyalty discounts against a rules DSL." },
+    { "id": "svc-oven", "name": "oven-scheduler", "tier": 1, "language": "Rust", "team": "team-dough", "description": "Assigns orders to ovens and make-line slots to hit promised ready times." },
+    { "id": "svc-inventory", "name": "inventory-svc", "tier": 2, "language": "Go", "team": "team-dough", "description": "Tracks dough balls, cheese and toppings per store; marks items sold-out." },
+    { "id": "svc-dispatch", "name": "driver-dispatch", "tier": 1, "language": "Go", "team": "team-wheels", "description": "Matches ready orders to drivers and batches nearby deliveries." },
+    { "id": "svc-maps", "name": "maps-proxy", "tier": 2, "language": "TypeScript", "team": "team-wheels", "description": "Caching proxy in front of the third-party maps and geocoding API." },
+    { "id": "svc-eta", "name": "eta-predictor", "tier": 2, "language": "Python", "team": "team-wheels", "description": "ML model that predicts delivery ETAs from traffic, weather and kitchen load." },
+    { "id": "svc-auth", "name": "auth-svc", "tier": 1, "language": "Go", "team": "team-platform", "description": "Customer and staff authentication, session tokens and API keys." },
+    { "id": "svc-notify", "name": "notifications-svc", "tier": 2, "language": "TypeScript", "team": "team-platform", "description": "Push, SMS and email notifications for order status changes." },
+    { "id": "svc-kafka", "name": "kafka-events", "tier": 1, "language": "Kafka", "team": "team-platform", "description": "Event bus carrying order lifecycle events between services." },
+    { "id": "svc-pg", "name": "postgres-orders", "tier": 1, "language": "PostgreSQL", "team": "team-platform", "description": "Primary relational store for orders, carts and payments ledger." },
+    { "id": "svc-redis", "name": "redis-sessions", "tier": 2, "language": "Redis", "team": "team-platform", "description": "Session cache and rate-limit counters." }
+  ],
+  "dependencies": [
+    ["svc-storefront", "svc-menu", "sync"],
+    ["svc-storefront", "svc-checkout", "sync"],
+    ["svc-storefront", "svc-auth", "sync"],
+    ["svc-checkout", "svc-payments", "sync"],
+    ["svc-checkout", "svc-promo", "sync"],
+    ["svc-checkout", "svc-inventory", "sync"],
+    ["svc-checkout", "svc-pg", "sync"],
+    ["svc-checkout", "svc-kafka", "async"],
+    ["svc-payments", "svc-pg", "sync"],
+    ["svc-promo", "svc-redis", "sync"],
+    ["svc-auth", "svc-redis", "sync"],
+    ["svc-auth", "svc-pg", "sync"],
+    ["svc-oven", "svc-kafka", "async"],
+    ["svc-oven", "svc-inventory", "sync"],
+    ["svc-inventory", "svc-pg", "sync"],
+    ["svc-dispatch", "svc-kafka", "async"],
+    ["svc-dispatch", "svc-maps", "sync"],
+    ["svc-dispatch", "svc-eta", "sync"],
+    ["svc-eta", "svc-maps", "sync"],
+    ["svc-notify", "svc-kafka", "async"],
+    ["svc-menu", "svc-inventory", "sync"]
+  ],
+  "runbooks": [
+    { "id": "rb-pg-failover", "title": "Postgres primary failover", "services": ["svc-pg"] },
+    { "id": "rb-kafka-lag", "title": "Kafka consumer lag", "services": ["svc-kafka", "svc-oven", "svc-dispatch", "svc-notify"] },
+    { "id": "rb-payments-degraded", "title": "Payments processor degraded", "services": ["svc-payments", "svc-checkout"] },
+    { "id": "rb-maps-quota", "title": "Maps API quota exhausted", "services": ["svc-maps", "svc-eta", "svc-dispatch"] },
+    { "id": "rb-redis-eviction", "title": "Redis eviction storm", "services": ["svc-redis", "svc-auth", "svc-promo"] },
+    { "id": "rb-oven-backlog", "title": "Oven schedule backlog", "services": ["svc-oven", "svc-inventory"] }
+  ],
+  "incidents": [
+    {
+      "id": "INC-101", "title": "Checkout 500s during Friday dinner rush", "severity": "SEV1", "date": "2026-09-12", "durationMin": 47,
+      "rootCause": "svc-pg", "impacted": ["svc-checkout", "svc-payments", "svc-storefront"],
+      "responders": [["p-gus", "incident commander"], ["p-ada", "responder"], ["p-hana", "responder"]],
+      "runbooks": ["rb-pg-failover"]
+    },
+    {
+      "id": "INC-102", "title": "Pizzas ready but no drivers assigned", "severity": "SEV2", "date": "2026-09-27", "durationMin": 31,
+      "rootCause": "svc-maps", "impacted": ["svc-dispatch", "svc-eta"],
+      "responders": [["p-emeka", "incident commander"], ["p-fatima", "responder"]],
+      "runbooks": ["rb-maps-quota"]
+    },
+    {
+      "id": "INC-103", "title": "Customers logged out en masse", "severity": "SEV2", "date": "2026-10-04", "durationMin": 22,
+      "rootCause": "svc-redis", "impacted": ["svc-auth", "svc-storefront", "svc-promo"],
+      "responders": [["p-gus", "incident commander"], ["p-ivan", "responder"]],
+      "runbooks": ["rb-redis-eviction"]
+    },
+    {
+      "id": "INC-104", "title": "Orders stuck in 'preparing' for 20+ minutes", "severity": "SEV1", "date": "2026-10-18", "durationMin": 63,
+      "rootCause": "svc-kafka", "impacted": ["svc-oven", "svc-dispatch", "svc-notify"],
+      "responders": [["p-hana", "incident commander"], ["p-dolores", "responder"], ["p-emeka", "responder"]],
+      "runbooks": ["rb-kafka-lag", "rb-oven-backlog"]
+    },
+    {
+      "id": "INC-105", "title": "Double charges on retried payments", "severity": "SEV1", "date": "2026-10-30", "durationMin": 95,
+      "rootCause": "svc-payments", "impacted": ["svc-checkout"],
+      "responders": [["p-ada", "incident commander"], ["p-bram", "responder"]],
+      "runbooks": ["rb-payments-degraded"]
+    },
+    {
+      "id": "INC-106", "title": "Pepperoni shown as available but sold out", "severity": "SEV3", "date": "2026-11-08", "durationMin": 140,
+      "rootCause": "svc-inventory", "impacted": ["svc-menu", "svc-checkout", "svc-storefront"],
+      "responders": [["p-dolores", "incident commander"], ["p-jo", "responder"]],
+      "runbooks": []
+    },
+    {
+      "id": "INC-107", "title": "Promo code PIZZAPARTY crashed checkout", "severity": "SEV2", "date": "2026-11-21", "durationMin": 18,
+      "rootCause": "svc-promo", "impacted": ["svc-checkout"],
+      "responders": [["p-bram", "incident commander"], ["p-ada", "responder"]],
+      "runbooks": ["rb-payments-degraded"]
+    },
+    {
+      "id": "INC-108", "title": "ETA predictions off by 25 minutes in the rain", "severity": "SEV3", "date": "2026-11-29", "durationMin": 300,
+      "rootCause": "svc-eta", "impacted": ["svc-dispatch", "svc-notify"],
+      "responders": [["p-fatima", "incident commander"], ["p-emeka", "responder"]],
+      "runbooks": []
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "name": "graph-agent-hackathon-starter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hackathon starter: Mastra agents + Relate GraphRAG (.rl) + Diagrid/Dapr durable execution + Nasiko A2A deploy",
+  "type": "module",
+  "scripts": {
+    "graph:build": "tsx scripts/build-graph.ts",
+    "graph:query": "tsx scripts/query.ts",
+    "tools:demo": "tsx scripts/tools-demo.ts",
+    "ask": "tsx src/cli.ts",
+    "serve": "tsx src/a2a/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "1.3.0",
+    "@diagrid/agent-mastra": "0.2.0",
+    "@mastra/core": "1.78.0",
+    "@relate/relate": "1.5.0",
+    "express": "^5.1.0",
+    "tsx": "^4.20.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
