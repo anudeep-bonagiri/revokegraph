@@ -8,8 +8,8 @@
  * Model ids are Mastra model-router ids (keys come from .env, e.g. OPENAI_API_KEY).
  * Append @minimal|@low|@medium|@high to set OpenAI reasoning effort (gpt-5 family).
  *
- * Each question lists facts the answer must contain (regexes checked against
- * the graph). Score = facts found / facts expected. Add your own questions,
+ * Questions live in scripts/bench-questions.ts, each with facts the answer must
+ * contain. Score = facts found / facts expected. Add your own questions,
  * especially after changing the graph, the tools or the instructions, to check
  * that answers don't get worse.
  */
@@ -19,39 +19,7 @@ import { Agent } from '@mastra/core/agent';
 import { INSTRUCTIONS } from '../src/agent';
 import { graphTools } from '../src/tools/graph-tools';
 
-type Question = { id: string; prompt: string; expect: RegExp[] };
-
-export const QUESTIONS: Question[] = [
-  {
-    id: 'stuck',
-    prompt:
-      'Orders are stuck in "preparing" again. What happened last time, which runbooks apply, ' +
-      'and who is on call for the teams involved?',
-    // INC-104; both runbooks; current on-call for Platform, Dough and Wheels.
-    expect: [/INC-104/, /kafka.?consumer.?lag/i, /oven.?schedule.?backlog/i, /Gus Thorne/, /Dolores Ruiz/, /Emeka Nwosu/],
-  },
-  {
-    id: 'oncall',
-    prompt: 'Who is on call for the team that owns checkout-api?',
-    expect: [/Ada Okafor/, /Crust/],
-  },
-  {
-    id: 'blast',
-    prompt: 'If redis-sessions goes down, what breaks, and has that happened before?',
-    // Upstream within 3 hops: auth-svc, promo-engine, storefront-web, checkout-api. Past incident: INC-103.
-    expect: [/auth-svc/, /promo-engine/, /storefront-web/, /checkout-api/, /INC-103/],
-  },
-  {
-    id: 'top-team',
-    prompt: 'Which team owns the root cause of the most incidents, and which incidents were they?',
-    expect: [/Platform/, /INC-101/, /INC-103/, /INC-104/],
-  },
-  {
-    id: 'double-charge',
-    prompt: 'What caused customers to be charged twice, and which runbook was used?',
-    expect: [/INC-105/, /idempotency/i, /payments.?processor.?degraded/i],
-  },
-];
+import { QUESTIONS } from './bench-questions';
 
 const DEFAULT_MODELS = ['openai/gpt-5-mini', 'openai/gpt-5-mini@low', 'openai/gpt-4.1-mini'];
 const EFFORTS = new Set(['minimal', 'low', 'medium', 'high']);

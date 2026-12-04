@@ -235,6 +235,9 @@ scripts/
   build-graph.ts          JSON + markdown → .rl (chunking, entity linking, embeddings, indexes)
   query.ts                read-only Cypher from the terminal
   tools-demo.ts           call every tool without an LLM
+  bench.ts                npm run bench: time + grade answers per model
+  bench-nasiko.ts         npm run bench:nasiko: same, against the deployed agent
+  bench-questions.ts      the questions and the facts each answer must contain
 src/
   env.ts                  loads .env (imported first by every entry point)
   graph/db.ts             read-only Relate connection, sanitize(), write guard
@@ -251,17 +254,47 @@ src/
 
 - **Swap the domain.** Replace `data/seed/entities.json` and `data/docs/`, adjust the labels in `build-graph.ts`, run `npm run graph:build`, and update `INSTRUCTIONS` in `src/agent.ts` and `AgentCard.json`.
 - **Real embeddings.** `EMBEDDER=openai npm run graph:build`. The embedder is recorded in the graph, and the search tool uses the same one at query time. The default `hash` embedder is a deterministic bag-of-words toy so everything runs offline. Beat it.
-- **Benchmark before and after.** `npm run bench` asks five standard questions, checks each answer for the facts it must contain, and prints time, steps, tokens and a score per model. Compare models with `npm run bench -- openai/gpt-4.1-mini openai/gpt-5-mini@low` (`@low` etc. sets reasoning effort), and add your own questions in `scripts/bench.ts`. Here, `gpt-5-mini@low` scores 4–5/5 at a ~10–14 s median (vs ~45 s at its default reasoning effort); `gpt-4.1-mini` is ~5 s and went from 1/5 to 2/5 (49% → 82% of facts) once the tools accepted names as well as ids. Both sometimes stop at direct dependents on the blast-radius question: a dedicated `blastRadius` tool would be a good riff.
+- **Benchmark before and after.** `npm run bench` (local) and `npm run bench:nasiko` (your deployed agent) ask five standard questions, check each answer for the facts it must contain, and print time, steps, tokens and a score. Add your own questions in `scripts/bench-questions.ts`. See [Speed vs. answer quality](#speed-vs-answer-quality).
 - **Add a tool.** Copy `exploreNeighborhood`, change the Cypher, then add it to `graphTools`. Keep outputs small: they go into the context window and, in durable mode, into a workflow checkpoint.
 
 See **[IDEAS.md](IDEAS.md)** for hack prompts.
+
+## Speed vs. answer quality
+
+An agent turn is a chain of model calls: search, explore, look up on-call, answer. **Latency ≈ number of steps × time per step.** Reasoning effort mostly sets the time per step, and your tools mostly set the number of steps and how often the model gets it right.
+
+**Measured** with `npm run bench`, the same five questions, one run each, so expect some variation:
+
+| Model | Median | Slowest | Facts found | Perfect answers | Reasoning tokens / question |
+| --- | --- | --- | --- | --- | --- |
+| `gpt-5-mini`, default effort (medium) | 17.5 s | 47.8 s | 92% | 4/5 | ~700 |
+| `gpt-5-mini@low` (**the default here**) | 12.1 s | 18.5 s | 89% | 3/5 | ~200 |
+| `gpt-4.1-mini` (no reasoning) | 4.2 s | 6.4 s | 85% | 3/5 | 0 |
+
+On hosted Nasiko (`npm run bench:nasiko`, `gpt-5-mini` at low effort through Nasiko's router), the median went from about **37 s to 13.5 s**, scoring 4/5 perfect, after switching from default to low effort. Nasiko adds about 1–2 s per question.
+
+What we learned:
+
+- **Reasoning effort is the biggest latency knob.** At its default effort, `gpt-5-mini` spends 12–19 s per step reasoning, and over 4–6 steps that's most of a minute. `low` is roughly 3× faster with nearly the same quality on these questions. `REASONING_EFFORT` sets it (`minimal|low|medium|high|none`), and `npm run bench -- openai/gpt-5-mini@medium` compares.
+- **Non-reasoning models are fast but literal.** `gpt-4.1-mini` answers in about 5 s, but it takes tool results at face value: one empty result and it gives up ("no on-call person listed"). With our first tools it scored **49%**.
+- **Smart, graph-powered tools beat more reasoning.** Moving the thinking into the graph raised `gpt-4.1-mini` from **49% to 85%** without making anything slower:
+  - **Accept names as well as ids** (`resolveRef` in `src/tools/graph-tools.ts`). Models pass `"checkout-api"` where you expected `"svc-checkout"`. Resolve both, and return suggestions instead of an empty result.
+  - **Answer the whole question in one traversal.** `whoIsOnCall(["INC-104"])` expands an incident to every service it touched, then to the owning teams and their on-call. Without it, the model had to chain 3–4 calls and often dropped a team.
+  - **Prefer a dedicated tool over `runCypher`.** Writing correct Cypher is where weaker models fail most. Give them a named tool for each question shape that comes up often.
+  - **Never return nothing.** A failed embedding falls back to full-text search (`mode=fulltext only`), and a turn that runs out of steps gets one final tool-free call to answer from what it found.
+- **Choosing a setup:** for live demos and chat UIs, use a fast model with strong tools (`gpt-4.1-mini`). For best answers at reasonable speed, use `gpt-5-mini@low` (the default). Default reasoning effort rarely paid off here. Re-run the bench when you change tools, instructions or the graph.
+
+## Known limitations
+
+- **Blast radius misses indirect dependents.** Ask "If redis-sessions goes down, what breaks?" and both `gpt-5-mini@low` and `gpt-4.1-mini` usually list only the services that depend on it **directly** (auth-svc, promo-engine). They miss storefront-web and checkout-api, which depend on it **through** those. The correct answer needs a variable-length traversal (`<-[:DEPENDS_ON*1..3]-`), and at low effort the model doesn't write that Cypher itself. This is a perfect candidate for a **dedicated tool**: try building `blastRadius` with your coding agent, then check it with `npm run bench` (the `blast` question). A working version is on the [`blast-tool`](../../tree/blast-tool) branch.
+- **Conversation history is in memory** (per A2A `contextId`, text only), so a restart forgets it.
+- **One request per process at a time against the graph.** Relate's connection is synchronous, which is fine for a demo agent; use a pool or `queryAsync` for heavier traffic.
 
 ## Gotchas
 
 - **One writer, many readers.** The agent opens the `.rl` read-only, so any number of agents and processes can share it. `graph:build` deletes and rewrites the file, so stop running agents first.
 - **The `relate` CLI** may be older than the npm engine (1.5). Run `relate upgrade` if it complains about the file. `npm run graph:query` always works.
 - **Durable mode needs `diagrid dev run`** (use `npm run durable:ask` / `durable:serve`). Started any other way, it checks for the Dapr sidecar first and stops with instructions if there isn't one.
-- **History** is kept per thread (A2A `contextId`) in memory, as user and assistant text only. Persisting it is a good riff.
 - **Nasiko runs containers as an arbitrary user on a read-only filesystem.** Don't write to disk at runtime, keep files world-readable, and test with `docker run --read-only --user 65534`.
 - **Nasiko builds `linux/amd64`, even on an Apple-silicon Mac.** Test that build with `docker build --platform linux/amd64 .`, not a plain `docker build` (ARM). Relate's x86 native library needs **glibc 2.39+**, so the image uses `node:22-trixie-slim` (Debian 13). `node:22-slim` (Debian 12, glibc 2.36) builds fine but crash-loops on start with `GLIBC_2.39 not found`. Alpine (musl) isn't supported at all.
 - **Nasiko needs `traceparent` on LLM calls.** Keep the OpenTelemetry lines in the `Dockerfile`, or every LLM call from the deployed agent is rejected with 403 (see "What shows up in the Nasiko console").
