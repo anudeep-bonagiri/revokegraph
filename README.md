@@ -142,7 +142,11 @@ nasiko chat http://localhost:8000 "If redis-sessions goes down, what breaks?"
 #    question can use ~5-10 calls).
 set -a; source .env; set +a     # so $OPENAI_API_KEY below isn't empty
 nasiko llm-config create --name my-openai --provider openai --model gpt-5-mini \
-  --api-key-secret OPENAI_API_KEY --secret-value "$OPENAI_API_KEY"
+  --api-key-secret OPENAI_API_KEY --secret-value "$OPENAI_API_KEY" \
+  --embedding-provider openai --embedding-model text-embedding-3-small \
+  --embedding-secret-name OPENAI_API_KEY --embedding-model-override
+  # The embedding flags matter only if the graph was built with EMBEDDER=openai. Use the
+  # same embedding model as the graph (text-embedding-3-small).
 nasiko llm-config attach graph-sre-agent my-openai   # after the first deploy; or: nasiko llm-config set-default my-openai
 nasiko llm-config get graph-sre-agent                # must say "source: attached" (or default), not "none"
 
@@ -172,7 +176,7 @@ Self-hosting instead? `git clone https://github.com/Nasiko-Labs/nasiko && docker
 | `agent finished with status …`, or an empty answer | Check `nasiko logs`: each turn logs `[turn] step N: <tools>` and `[turn] finish=…` |
 | `Today's free model calls are used up` | Step 3. Creating a config isn't enough: **attach** it (`nasiko llm-config attach graph-sre-agent my-openai`) or `set-default` it. `nasiko llm-config get graph-sre-agent` should say `source: attached` |
 | The agent page says "No config … platform key" | Same as above: the config exists but isn't attached |
-| `[searchKnowledge] vector search unavailable … 429` in the logs | Query embeddings (`/v1/embeddings`) went through Nasiko's router on the platform key even with a chat config attached (observed on the free tier). Search falls back to full-text automatically. For vector search on Nasiko, build the graph with `EMBEDDER=hash` (no API call at query time) |
+| `[searchKnowledge] vector search unavailable … 429` in the logs | Query embeddings aren't on your key. Embeddings resolve separately from chat: (1) the config's embedding model *if* `embedding_model_override` is set, (2) **the model named in the request, on the platform key**, (3) the config's embedding model, (4) the org default. Our agent names `text-embedding-3-small`, so it lands on (2), the platform key, unless the config has an embedding model **and** the override. Fix: `nasiko llm-config update my-openai --embedding-provider openai --embedding-model text-embedding-3-small --embedding-secret-name OPENAI_API_KEY --embedding-model-override --yes`. Until then, search falls back to full-text automatically. (Or build the graph with `EMBEDDER=hash`: no API call at all) |
 | The model uses all its steps without answering | It gets one final call with tools disabled, which answers from what it found (`[turn] step budget … used up` in the logs). Raise `MAX_ITERATIONS` if that happens often |
 | `AgentCard.json` changed after a deploy | `nasiko deploy -y` writes the new version back into it (and re-sorts the keys). Commit the version bump, or reset the formatting and keep only the new `version` |
 | A chat keeps an earlier wrong answer in its history | `nasiko chat` continues the last conversation by default. Pass `--new` |
