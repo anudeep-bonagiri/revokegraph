@@ -18,6 +18,7 @@
  * tools can treat them uniformly. Entity linking here is plain string
  * matching — swapping it for LLM extraction is a great hackathon riff.
  */
+import '../src/env';
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';

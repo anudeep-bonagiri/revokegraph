@@ -14,6 +14,7 @@
  * Nasiko's client tries the v0.3 method names first and falls back to v1.0;
  * `legacyCompat` makes one endpoint answer both.
  */
+import '../env';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -163,7 +164,12 @@ class GraphAgentExecutor implements AgentExecutor {
 
 // ---------------------------------------------------------------- server
 const runtime = createRuntime();
-await runtime.start();
+try {
+  await runtime.start();
+} catch (err) {
+  console.error(`\n✖ ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}
 
 const requestHandler = new DefaultRequestHandler(agentCard, new InMemoryTaskStore(), new GraphAgentExecutor(runtime));
 

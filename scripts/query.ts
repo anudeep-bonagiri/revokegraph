@@ -5,6 +5,7 @@
  *
  * Prefer the native shell? `relate query -d data/orbital.rl --read-only`
  */
+import '../src/env';
 import { read } from '../src/graph/db';
 
 const cypher =

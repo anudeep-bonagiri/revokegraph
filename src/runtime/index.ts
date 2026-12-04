@@ -58,13 +58,51 @@ class DirectRuntime implements AgentRuntime {
 }
 
 // ---------------------------------------------------------------- durable
+const DURABLE_HINT =
+  'Durable mode needs a Dapr sidecar connected to Diagrid Catalyst. Start it through Diagrid instead:\n' +
+  '    npm run durable:ask      (= diagrid dev run -f dev-catalyst.yaml --approve)\n' +
+  '    npm run durable:serve    (= diagrid dev run -f dev-catalyst-a2a.yaml --approve)\n' +
+  'First time? diagrid login, then see "Durable mode in 3 commands" in the README.\n' +
+  'Or drop RUNNER=durable to run the same agent without durability.';
+
+/** Where the Dapr SDK will look for the sidecar's gRPC API (same env vars it reads). */
+function sidecarAddress(): { host: string; port: number; source: string } {
+  const endpoint = process.env['DAPR_GRPC_ENDPOINT'];
+  if (endpoint) {
+    const u = new URL(endpoint.includes('://') ? endpoint : `http://${endpoint}`);
+    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    return { host: u.hostname, port, source: `DAPR_GRPC_ENDPOINT=${endpoint}` };
+  }
+  const port = Number(process.env['DAPR_GRPC_PORT'] ?? 50001);
+  return { host: '127.0.0.1', port, source: process.env['DAPR_GRPC_PORT'] ? `DAPR_GRPC_PORT=${port}` : 'default port' };
+}
+
+/** Fail in <3s with a useful message instead of a gRPC stack trace. */
+async function assertSidecarReachable(): Promise<void> {
+  const { host, port, source } = sidecarAddress();
+  const { connect } = await import('node:net');
+  const ok = await new Promise<boolean>((resolve) => {
+    const sock = connect({ host, port, timeout: 3000 });
+    const done = (v: boolean) => { sock.destroy(); resolve(v); };
+    sock.once('connect', () => done(true));
+    sock.once('timeout', () => done(false));
+    sock.once('error', () => done(false));
+  });
+  if (!ok) {
+    throw new Error(`No Dapr sidecar reachable at ${host}:${port} (${source}).\n\n${DURABLE_HINT}`);
+  }
+}
+
 class DurableRuntime implements AgentRuntime {
   readonly mode = 'durable' as const;
   // Typed loosely so the direct path never needs @diagrid/agent-mastra loaded.
   private runner: import('@diagrid/agent-mastra').DaprWorkflowAgentRunner | undefined;
   private dispose: (() => void) | undefined;
 
+  private started = false;
+
   async start() {
+    await assertSidecarReachable();
     const { DaprWorkflowAgentRunner } = await import('@diagrid/agent-mastra');
     this.runner = new DaprWorkflowAgentRunner({
       agent: createAgent(),
@@ -74,6 +112,7 @@ class DurableRuntime implements AgentRuntime {
     });
     this.dispose = this.runner.registerShutdownHandlers();
     await this.runner.start();
+    this.started = true;
     console.log(`[durable] registered workflow "${this.runner.workflowName}"`);
   }
 
@@ -91,7 +130,13 @@ class DurableRuntime implements AgentRuntime {
 
   async shutdown() {
     this.dispose?.();
-    await this.runner?.shutdown();
+    if (!this.runner || !this.started) return; // nothing to stop
+    try {
+      await this.runner.shutdown();
+    } catch (err) {
+      // Don't let a noisy shutdown bury the real error (or a finished answer).
+      console.warn(`[durable] shutdown warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 

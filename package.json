@@ -5,11 +5,14 @@
   "description": "Hackathon starter: Mastra agents + Relate GraphRAG (.rl) + Diagrid/Dapr durable execution + Nasiko A2A deploy",
   "type": "module",
   "scripts": {
+    "ask": "tsx src/cli.ts",
+    "serve": "tsx src/a2a/server.ts",
+    "durable:setup": "bash scripts/durable-setup.sh",
+    "durable:ask": "diagrid dev run -f dev-catalyst.yaml --approve",
+    "durable:serve": "diagrid dev run -f dev-catalyst-a2a.yaml --approve",
     "graph:build": "tsx scripts/build-graph.ts",
     "graph:query": "tsx scripts/query.ts",
     "tools:demo": "tsx scripts/tools-demo.ts",
-    "ask": "tsx src/cli.ts",
-    "serve": "tsx src/a2a/server.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -4,6 +4,7 @@
  *
  *   npm run tools:demo
  */
+import '../src/env';
 import { graphTools } from '../src/tools/graph-tools';
 
 type AnyTool = { id: string; execute?: (input: never, ctx: never) => Promise<unknown> };

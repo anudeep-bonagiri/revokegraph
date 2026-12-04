@@ -25,16 +25,33 @@ flowchart LR
 
 ---
 
-## Quick start (5 minutes)
+## Durable mode in 3 commands
 
-Requires **Node ≥ 22.13**.
+Requires **Node ≥ 22.13** and the [Diagrid CLI](https://docs.diagrid.io/catalyst/references/cli-reference/intro).
 
 ```bash
-npm install
-npm run tools:demo                       # L1: every graph tool, no LLM or key needed
-export OPENAI_API_KEY=sk-...             # or see "Models" below
+npm install && cp .env.example .env        # then put your OPENAI_API_KEY in .env
+npm run durable:setup                      # one-time: diagrid login + project + agent registration
+npm run durable:ask                        # one durable agent turn on Diagrid Catalyst
+```
+
+`durable:ask` runs `diagrid dev run -f dev-catalyst.yaml`, which starts a Dapr sidecar connected to your Catalyst project and then runs the agent as a **Dapr Workflow**. Every LLM call and tool call is a checkpoint; open **Agents → graph-sre-agent** in the Catalyst dashboard to watch them.
+
+- **Ask something else:** set `PROMPT="..."` in `.env` (or in your shell) before `npm run durable:ask`.
+- **Durable A2A server** on :8000 (for Nasiko or any A2A client): `npm run durable:serve`.
+- **No Diagrid account?** `npm run ask` runs the same agent without durability.
+
+> ⚠️ Don't run `RUNNER=durable npm run ask` directly. Durable mode needs the sidecar that only `diagrid dev run` starts. Without it, the app stops with a message telling you which command to run.
+
+## Quick start without durability (2 minutes)
+
+```bash
+npm install && cp .env.example .env        # add OPENAI_API_KEY (or see "Models" below)
+npm run tools:demo                         # every graph tool, no LLM or key needed
 npm run ask -- "Who is on call for the team that owns checkout-api?"
 ```
+
+`.env` is loaded automatically by every script. Real environment variables take precedence over it.
 
 ## Levels: add one technology at a time
 
@@ -98,13 +115,9 @@ Every domain node also has the `:Entity` label plus `id` and `name`. Indexes: fu
 Set `RUNNER=durable` and the same agent runs as a **Dapr Workflow** via [`@diagrid/agent-mastra`](https://github.com/diagridio/catalyst-quickstarts/tree/main/agents/mastra). Every LLM call and every tool call becomes a checkpointed activity. Kill the process mid-investigation and it resumes from the last completed step. It doesn't re-run the turn or re-pay for tokens.
 
 ```bash
-# one-time setup
-diagrid login
-diagrid project create graph-hack --deploy-managed-kv --wait --use
-diagrid agent create graph-sre-agent --wait
-
-diagrid dev run -f dev-catalyst.yaml --approve       # one durable turn (src/cli.ts)
-diagrid dev run -f dev-catalyst-a2a.yaml --approve   # the A2A server, each task a durable workflow
+npm run durable:setup    # one-time: diagrid login, project create, agent create (safe to re-run; PROJECT=name to change it)
+npm run durable:ask      # = diagrid dev run -f dev-catalyst.yaml --approve       one durable turn (src/cli.ts)
+npm run durable:serve    # = diagrid dev run -f dev-catalyst-a2a.yaml --approve   A2A server, each task a durable workflow
 ```
 
 Watch runs in the Catalyst dashboard under **Agents → graph-sre-agent**. To see durability, `Ctrl+C` mid-turn and restart: Dapr redelivers the interrupted workflow and it finishes from its last checkpoint, which you can see in the dashboard. The starter does **not** yet reattach the original caller, because `invoke()` doesn't pin a workflow id, so a resent question starts a new run. Wiring that up (pin `workflowId`, then `schedule` + `waitFor`) is a good riff. Diagrid's [crash-recovery demo](https://github.com/diagridio/catalyst-quickstarts/tree/main/agents/mastra) (`crash_test.ts`) shows the pattern.
@@ -145,10 +158,12 @@ data/
   seed/entities.json      teams, people, services, deps, incidents, runbooks
   docs/**.md              postmortems, runbooks, architecture (frontmatter: id, title, kind, about)
 scripts/
+  durable-setup.sh        one-time Diagrid Catalyst setup (npm run durable:setup)
   build-graph.ts          JSON + markdown → .rl (chunking, entity linking, embeddings, indexes)
   query.ts                read-only Cypher from the terminal
   tools-demo.ts           call every tool without an LLM
 src/
+  env.ts                  loads .env (imported first by every entry point)
   graph/db.ts             read-only Relate connection, sanitize(), write guard
   graph/embed.ts          embedders: `hash` (offline toy) | `openai`
   tools/graph-tools.ts    the GraphRAG tools ← start riffing here
@@ -171,6 +186,6 @@ See **[IDEAS.md](IDEAS.md)** for hack prompts.
 
 - **One writer, many readers.** The agent opens the `.rl` read-only, so any number of agents and processes can share it. `graph:build` deletes and rewrites the file, so stop running agents first.
 - **The `relate` CLI** may be older than the npm engine (1.5). Run `relate upgrade` if it complains about the file. `npm run graph:query` always works.
-- **Durable mode needs `diagrid dev run`** (or Catalyst connection env vars). Without it, `RUNNER=durable` can't reach a workflow engine. Use `RUNNER=direct`.
+- **Durable mode needs `diagrid dev run`** (use `npm run durable:ask` / `durable:serve`). Started any other way, it checks for the Dapr sidecar first and stops with instructions if there isn't one.
 - **History** is kept per thread (A2A `contextId`) in memory, as user and assistant text only. Persisting it is a good riff.
 - **Licenses.** Relate, `@mastra/core`, Nasiko, Dapr and the A2A SDK are Apache-2.0. `@diagrid/agent-mastra` and `@diagrid/agent-core` are **BUSL-1.1**; check their terms if your hack outlives the weekend.
