@@ -140,8 +140,11 @@ nasiko chat http://localhost:8000 "If redis-sessions goes down, what breaks?"
 #    which uses the key configured here, not your local .env. Without one, the free tier's
 #    small daily allowance of platform model calls runs out fast (a single multi-step
 #    question can use ~5-10 calls).
+set -a; source .env; set +a     # so $OPENAI_API_KEY below isn't empty
 nasiko llm-config create --name my-openai --provider openai --model gpt-5-mini \
   --api-key-secret OPENAI_API_KEY --secret-value "$OPENAI_API_KEY"
+nasiko llm-config attach graph-sre-agent my-openai   # after the first deploy; or: nasiko llm-config set-default my-openai
+nasiko llm-config get graph-sre-agent                # must say "source: attached" (or default), not "none"
 
 # 4. Deploy
 nasiko validate
@@ -167,7 +170,10 @@ Self-hosting instead? `git clone https://github.com/Nasiko-Labs/nasiko && docker
 | Crash loop with `mkdir '/tmp/tsx-…'` | Nasiko runs the container as another user (65534) on a read-only filesystem, and `tsx` needs a writable cache. The image compiles to `dist/server.mjs` and runs plain `node` |
 | Every graph tool returns `internal error` | The graph file isn't readable by that user. The Dockerfile `chmod -R a+rX /app`s, and the agent logs `[graph] OK …` or `[graph] FAILED …` at boot |
 | `agent finished with status …`, or an empty answer | Check `nasiko logs`: each turn logs `[turn] step N: <tools>` and `[turn] finish=…` |
-| `Today's free model calls are used up` | Step 3: connect your own key with `nasiko llm-config create` |
+| `Today's free model calls are used up` | Step 3. Creating a config isn't enough: **attach** it (`nasiko llm-config attach graph-sre-agent my-openai`) or `set-default` it. `nasiko llm-config get graph-sre-agent` should say `source: attached` |
+| The agent page says "No config … platform key" | Same as above: the config exists but isn't attached |
+| `[searchKnowledge] vector search unavailable … 429` in the logs | Query embeddings (`/v1/embeddings`) went through Nasiko's router on the platform key even with a chat config attached (observed on the free tier). Search falls back to full-text automatically. For vector search on Nasiko, build the graph with `EMBEDDER=hash` (no API call at query time) |
+| The model uses all its steps without answering | It gets one final call with tools disabled, which answers from what it found (`[turn] step budget … used up` in the logs). Raise `MAX_ITERATIONS` if that happens often |
 | `AgentCard.json` changed after a deploy | `nasiko deploy -y` writes the new version back into it (and re-sorts the keys). Commit the version bump, or reset the formatting and keep only the new `version` |
 | A chat keeps an earlier wrong answer in its history | `nasiko chat` continues the last conversation by default. Pass `--new` |
 
@@ -253,5 +259,6 @@ See **[IDEAS.md](IDEAS.md)** for hack prompts.
 - **Nasiko runs containers as an arbitrary user on a read-only filesystem.** Don't write to disk at runtime, keep files world-readable, and test with `docker run --read-only --user 65534`.
 - **Nasiko builds `linux/amd64`, even on an Apple-silicon Mac.** Test that build with `docker build --platform linux/amd64 .`, not a plain `docker build` (ARM). Relate's x86 native library needs **glibc 2.39+**, so the image uses `node:22-trixie-slim` (Debian 13). `node:22-slim` (Debian 12, glibc 2.36) builds fine but crash-loops on start with `GLIBC_2.39 not found`. Alpine (musl) isn't supported at all.
 - **Nasiko needs `traceparent` on LLM calls.** Keep the OpenTelemetry lines in the `Dockerfile`, or every LLM call from the deployed agent is rejected with 403 (see "What shows up in the Nasiko console").
+- **On Nasiko, your `OPENAI_API_KEY` isn't used.** Nasiko replaces `OPENAI_BASE_URL` with its LLM router and `OPENAI_API_KEY` with a short-lived agent token. The router picks the real key from the config attached to the agent (`nasiko llm-config`), and falls back to a small free platform allowance if none is attached. That's how it attributes tokens and cost.
 - **Your `.env` doesn't ship.** `.dockerignore` excludes it, so keys never end up in the image. On Nasiko, LLM keys come from `nasiko llm-config` and per-agent secrets from `nasiko secrets set`.
 - **Licenses.** Relate, `@mastra/core`, Nasiko, Dapr and the A2A SDK are Apache-2.0. `@diagrid/agent-mastra` and `@diagrid/agent-core` are **BUSL-1.1**; check their terms if your hack outlives the weekend.

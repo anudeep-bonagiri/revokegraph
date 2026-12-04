@@ -75,7 +75,7 @@ export const searchKnowledge = createTool({
     query: z.string().describe('Natural-language search query'),
     k: z.number().int().min(1).max(10).default(5).describe('How many chunks to return'),
   }),
-  outputSchema: z.object({ hits: z.array(hitSchema) }),
+  outputSchema: z.object({ hits: z.array(hitSchema), note: z.string().optional() }),
   execute: async ({ query, k }) => {
     const pool = Math.max(k * 3, 10);
 
@@ -85,13 +85,22 @@ export const searchKnowledge = createTool({
       { q: ftQuery(query) },
     );
 
+    // Vector half. If the embedder fails (no key, endpoint without /embeddings,
+    // quota), degrade to full-text only rather than failing the whole search.
+    let semantic: Row[] = [];
+    let note: string | undefined;
     const meta = graphMeta();
-    const [vec] = await embedderByName(meta.embedder).embed([query]);
-    const semantic = read(
-      `MATCH (c:Chunk) SEARCH c IN (VECTOR INDEX chunk_embedding FOR $v LIMIT ${pool}) SCORE AS score
-       RETURN c.id AS id`,
-      { v: vec! },
-    );
+    try {
+      const [vec] = await embedderByName(meta.embedder).embed([query]);
+      semantic = read(
+        `MATCH (c:Chunk) SEARCH c IN (VECTOR INDEX chunk_embedding FOR $v LIMIT ${pool}) SCORE AS score
+         RETURN c.id AS id`,
+        { v: vec! },
+      );
+    } catch (err) {
+      note = `vector search unavailable (${meta.embedder} embedder: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}); full-text only`;
+      console.warn(`[searchKnowledge] ${note}`);
+    }
 
     // Reciprocal-rank fusion (k=60). Relate can also do this server-side with
     // SEARCH ... COMBINE (...) USING WRRF — try it as a riff.
@@ -100,7 +109,7 @@ export const searchKnowledge = createTool({
       list.forEach((r, rank) => fused.set(r['id'] as string, (fused.get(r['id'] as string) ?? 0) + 1 / (60 + rank + 1)));
     }
     const top = [...fused.entries()].sort((a, b) => b[1] - a[1]).slice(0, k);
-    if (top.length === 0) return { hits: [] };
+    if (top.length === 0) return { hits: [], note };
 
     const rows = read(
       `UNWIND $ids AS cid
@@ -113,6 +122,7 @@ export const searchKnowledge = createTool({
     );
     const byId = new Map(rows.map((r) => [r['chunkId'] as string, r]));
     return {
+      note,
       hits: top
         .map(([id, score]) => ({ ...(byId.get(id) as Row), score: Math.round(score * 10000) / 10000 }))
         .filter((h) => (h as Row)['chunkId']) as z.infer<typeof hitSchema>[],

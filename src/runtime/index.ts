@@ -46,8 +46,21 @@ function logTurn(res: { steps?: unknown[]; finishReason?: unknown; text?: string
     const errors = (step.toolResults ?? [])
       .map((t) => ({ name: t.payload?.toolName, out: t.payload?.result ?? t.result }))
       .filter(({ out }) => out && typeof out === 'object' && 'error' in (out as object))
-      .map(({ name, out }) => `${name}: ${String((out as { error: unknown }).error).slice(0, 200)}`);
-    console.log(`[turn] step ${i + 1}: ${tools.length ? tools.join(', ') : '(answer)'}${errors.length ? ` ERRORS ${errors.join(' | ')}` : ''}`);
+      .map(({ name, out }) => {
+        const o = out as { error: unknown; message?: unknown };
+        // Mastra reports a failed tool as { error: true, message }; our tools as { error: '...' }.
+        return `${name}: ${String(typeof o.error === 'string' ? o.error : (o.message ?? o.error)).slice(0, 300)}`;
+      });
+    const notes = (step.toolResults ?? [])
+      .map((t) => t.payload?.result ?? t.result)
+      .flatMap((out) => {
+        const o = out as { hits?: unknown[]; note?: string } | undefined;
+        return o && Array.isArray(o.hits) ? [`hits=${o.hits.length}${o.note ? ` (${o.note})` : ''}`] : [];
+      });
+    console.log(
+      `[turn] step ${i + 1}: ${tools.length ? tools.join(', ') : '(answer)'}` +
+        `${notes.length ? ` ${notes.join(' ')}` : ''}${errors.length ? ` ERRORS ${errors.join(' | ')}` : ''}`,
+    );
   });
   console.log(`[turn] finish=${String(res.finishReason)} steps=${res.steps?.length ?? 0} textLen=${res.text?.length ?? 0}`);
 }
@@ -67,6 +80,20 @@ class DirectRuntime implements AgentRuntime {
     });
     logTurn(res);
     if (res.error) throw res.error instanceof Error ? res.error : new Error(String(res.error));
+    if (!res.text && res.finishReason === 'tool-calls') {
+      // Out of steps mid-research: one more call with tools disabled, so the
+      // model answers from what it has gathered instead of returning nothing.
+      const gathered = [...(messages as unknown[]), ...((res.response?.messages ?? []) as unknown[])];
+      const final = await this.agent.generate(
+        [...gathered, { role: 'user', content: 'You are out of tool calls. Answer now from the results above.' }] as Parameters<Agent['generate']>[0],
+        { maxSteps: 1, toolChoice: 'none' },
+      );
+      console.log(`[turn] step budget (${MAX_ITERATIONS}) used up; final answer without tools: textLen=${final.text?.length ?? 0}`);
+      if (final.text) {
+        remember(threadId, prompt, final.text);
+        return { text: final.text, status: 'COMPLETED', iterations: (res.steps?.length ?? 0) + 1 };
+      }
+    }
     if (!res.text) {
       return {
         text: '',
