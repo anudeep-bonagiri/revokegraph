@@ -7,6 +7,8 @@
   "scripts": {
     "ask": "tsx src/cli.ts",
     "serve": "tsx src/a2a/server.ts",
+    "build": "esbuild src/a2a/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.mjs",
+    "start": "node dist/server.mjs",
     "durable:setup": "bash scripts/durable-setup.sh",
     "durable:ask": "diagrid dev run -f dev-catalyst.yaml --approve",
     "durable:serve": "diagrid dev run -f dev-catalyst-a2a.yaml --approve",

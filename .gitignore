@@ -5,3 +5,4 @@ node_modules/
 .DS_Store
 # The graph is committed on purpose (data/orbital.rl). Ignore your experiments:
 data/*.scratch.rl
+dist/

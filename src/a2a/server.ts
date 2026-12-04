@@ -32,6 +32,7 @@ import { agentCardHandler, jsonRpcHandler, UserBuilder } from '@a2a-js/sdk/serve
 import { duplicateInterfacesForLegacy } from '@a2a-js/sdk/compat/v0_3';
 
 import { createRuntime, type AgentRuntime } from '../runtime';
+import { DEFAULT_GRAPH_PATH, read } from '../graph/db';
 
 const PORT = Number(process.env['PORT'] ?? 8000);
 const PUBLIC_URL = process.env['PUBLIC_URL'] ?? `http://localhost:${PORT}/`;
@@ -159,6 +160,24 @@ class GraphAgentExecutor implements AgentExecutor {
     } finally {
       bus.finished();
     }
+  }
+}
+
+// ---------------------------------------------------------------- graph self-check
+// Open the graph at boot and log the outcome, so a broken deploy says why in the
+// platform's logs (tool errors otherwise only reach the model, never stdout).
+{
+  const os = await import('node:os');
+  const ctx = `uid=${process.getuid?.()} cwd=${process.cwd()} arch=${process.arch} freemem=${Math.round(os.freemem() / 2 ** 20)}MiB`;
+  try {
+    const [row] = read('MATCH (n) RETURN count(n) AS nodes');
+    console.log(`[graph] OK ${DEFAULT_GRAPH_PATH} nodes=${row?.['nodes']} (${ctx})`);
+  } catch (err) {
+    const e = err as Record<string, unknown>;
+    console.error(
+      `[graph] FAILED to open ${DEFAULT_GRAPH_PATH} (${ctx}): ${String(e['message'] ?? err)} ` +
+        JSON.stringify({ code: e['code'], gqlStatus: e['gqlStatus'], stage: e['stage'], kind: e['kind'] }),
+    );
   }
 }
 

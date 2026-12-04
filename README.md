@@ -127,17 +127,54 @@ Watch runs in the Catalyst dashboard under **Agents → graph-sre-agent**. To se
 `src/a2a/server.ts` exposes the agent over **A2A**: the agent card is at `/.well-known/agent-card.json` and JSON-RPC is at `/`. It accepts both v0.3 (`message/send`, `message/stream`) and v1.0 (`SendMessage`, `SendStreamingMessage`). `AgentCard.json` + `Dockerfile` are all [Nasiko](https://github.com/Nasiko-Labs/nasiko) needs.
 
 ```bash
-npm run serve                                    # A2A server on :8000
-
-# Nasiko CLI (talks to any A2A agent, server optional)
+# 1. Install the CLI and sign in (the published CLI targets hosted Nasiko by default)
 curl -fsSL https://registry.nasiko.com/r/nasiko/install | bash
+nasiko auth login            # browser/device-code sign-in. When it asks which coding agents
+                             # should report sessions, press Enter with nothing selected to skip.
+
+# 2. Try it locally first (the CLI talks to any A2A agent)
+npm run serve
 nasiko chat http://localhost:8000 "If redis-sessions goes down, what breaks?"
 
-# Deploy to a Nasiko server (git clone nasiko && docker compose up -d → http://localhost:8080)
-nasiko connect http://localhost:8080
+# 3. Give your Nasiko account a model. Deployed agents call LLMs through Nasiko's router,
+#    which uses the key configured here, not your local .env. Without one, the free tier's
+#    small daily allowance of platform model calls runs out fast (a single multi-step
+#    question can use ~5-10 calls).
+nasiko llm-config create --name my-openai --provider openai --model gpt-5-mini \
+  --api-key-secret OPENAI_API_KEY --secret-value "$OPENAI_API_KEY"
+
+# 4. Deploy
 nasiko validate
-nasiko deploy .
-nasiko chat --agent graph-sre-agent "Who should I page about stuck orders?"
+nasiko deploy . --dry-run    # see what it will do
+nasiko deploy . -y           # builds linux/amd64, pushes, registers; -y takes the next version
+nasiko stop graph-sre-agent && nasiko start graph-sre-agent
+                             # after a REdeploy: stop + start leaves only the newest version
+                             # running (see "Debugging a deploy"). After a first deploy, just start.
+nasiko deployments list      # real container state
+nasiko chat --agent graph-sre-agent --new "Who should I page about stuck orders?"
+```
+
+Self-hosting instead? `git clone https://github.com/Nasiko-Labs/nasiko && docker compose up -d`, then `nasiko connect http://localhost:8080` before step 4.
+
+**Debugging a deploy.** What we ran into getting this agent onto hosted Nasiko:
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `nasiko ps` says `running`, but chat returns 503 `agent workload is not running` | `nasiko ps` lags. `nasiko deployments list` shows the real state (`crashed`, `CrashLoopBackOff`) |
+| Agent shows `Stopped` after a deploy | Start it: `nasiko start graph-sre-agent` (a chat doesn't wake it) |
+| Old behaviour (or old errors) after a redeploy | Earlier deployments can keep running alongside the new one, and requests are spread across them. `nasiko stop` + `nasiko start` leaves only the current one (check with `nasiko deployments get graph-sre-agent`) |
+| Crash loop with `GLIBC_2.39 not found` | Base image too old for Relate's x86 library. Keep `node:22-trixie-slim` |
+| Crash loop with `mkdir '/tmp/tsx-…'` | Nasiko runs the container as another user (65534) on a read-only filesystem, and `tsx` needs a writable cache. The image compiles to `dist/server.mjs` and runs plain `node` |
+| Every graph tool returns `internal error` | The graph file isn't readable by that user. The Dockerfile `chmod -R a+rX /app`s, and the agent logs `[graph] OK …` or `[graph] FAILED …` at boot |
+| `agent finished with status …`, or an empty answer | Check `nasiko logs`: each turn logs `[turn] step N: <tools>` and `[turn] finish=…` |
+| `Today's free model calls are used up` | Step 3: connect your own key with `nasiko llm-config create` |
+| `AgentCard.json` changed after a deploy | `nasiko deploy -y` writes the new version back into it (and re-sorts the keys). Commit the version bump, or reset the formatting and keep only the new `version` |
+| A chat keeps an earlier wrong answer in its history | `nasiko chat` continues the last conversation by default. Pass `--new` |
+
+If `nasiko logs` is empty because the process dies before printing anything, reproduce Nasiko's conditions locally with the image `nasiko deploy` built:
+
+```bash
+docker run --rm --platform linux/amd64 --read-only --user 65534 -e OPENAI_API_KEY=dummy graph-sre-agent:<version>
 ```
 
 #### What shows up in the Nasiko console
@@ -213,4 +250,8 @@ See **[IDEAS.md](IDEAS.md)** for hack prompts.
 - **The `relate` CLI** may be older than the npm engine (1.5). Run `relate upgrade` if it complains about the file. `npm run graph:query` always works.
 - **Durable mode needs `diagrid dev run`** (use `npm run durable:ask` / `durable:serve`). Started any other way, it checks for the Dapr sidecar first and stops with instructions if there isn't one.
 - **History** is kept per thread (A2A `contextId`) in memory, as user and assistant text only. Persisting it is a good riff.
+- **Nasiko runs containers as an arbitrary user on a read-only filesystem.** Don't write to disk at runtime, keep files world-readable, and test with `docker run --read-only --user 65534`.
+- **Nasiko builds `linux/amd64`, even on an Apple-silicon Mac.** Test that build with `docker build --platform linux/amd64 .`, not a plain `docker build` (ARM). Relate's x86 native library needs **glibc 2.39+**, so the image uses `node:22-trixie-slim` (Debian 13). `node:22-slim` (Debian 12, glibc 2.36) builds fine but crash-loops on start with `GLIBC_2.39 not found`. Alpine (musl) isn't supported at all.
+- **Nasiko needs `traceparent` on LLM calls.** Keep the OpenTelemetry lines in the `Dockerfile`, or every LLM call from the deployed agent is rejected with 403 (see "What shows up in the Nasiko console").
+- **Your `.env` doesn't ship.** `.dockerignore` excludes it, so keys never end up in the image. On Nasiko, LLM keys come from `nasiko llm-config` and per-agent secrets from `nasiko secrets set`.
 - **Licenses.** Relate, `@mastra/core`, Nasiko, Dapr and the A2A SDK are Apache-2.0. `@diagrid/agent-mastra` and `@diagrid/agent-core` are **BUSL-1.1**; check their terms if your hack outlives the weekend.

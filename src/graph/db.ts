@@ -7,7 +7,7 @@
  * results are safe to hand to an LLM and to checkpoint as Dapr activity output.
  */
 import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import path from 'node:path';
 
 import type * as RelateTypes from '@relate/relate';
@@ -36,6 +36,15 @@ export function graph(): RelateTypes.Connection {
   if (!existsSync(DEFAULT_GRAPH_PATH)) {
     throw new Error(
       `Graph not found at ${DEFAULT_GRAPH_PATH}. Run \`npm run graph:build\` first (or set GRAPH_PATH).`,
+    );
+  }
+  try {
+    accessSync(DEFAULT_GRAPH_PATH, constants.R_OK);
+  } catch {
+    // Relate itself only says "internal error" for an unreadable file.
+    throw new Error(
+      `Graph at ${DEFAULT_GRAPH_PATH} is not readable by this process (uid ${process.getuid?.()}). ` +
+        'Make it world-readable (chmod a+r), e.g. when a container runs as a different user.',
     );
   }
   const db = relate.Database.open(DEFAULT_GRAPH_PATH, { readOnly: true });

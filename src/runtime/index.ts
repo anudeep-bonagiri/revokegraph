@@ -37,6 +37,21 @@ function remember(threadId: string, prompt: string, answer: string) {
   histories.set(threadId, h.slice(-HISTORY_TURNS * 2));
 }
 
+/** One log line per step: tools called, and any tool that returned an error. */
+function logTurn(res: { steps?: unknown[]; finishReason?: unknown; text?: string }) {
+  if (process.env['LOG_TURNS'] === 'false') return;
+  (res.steps ?? []).forEach((raw, i) => {
+    const step = raw as { toolCalls?: { payload?: { toolName?: string }; toolName?: string }[]; toolResults?: { payload?: { result?: unknown; toolName?: string }; result?: unknown }[] };
+    const tools = (step.toolCalls ?? []).map((t) => t.payload?.toolName ?? t.toolName).filter(Boolean);
+    const errors = (step.toolResults ?? [])
+      .map((t) => ({ name: t.payload?.toolName, out: t.payload?.result ?? t.result }))
+      .filter(({ out }) => out && typeof out === 'object' && 'error' in (out as object))
+      .map(({ name, out }) => `${name}: ${String((out as { error: unknown }).error).slice(0, 200)}`);
+    console.log(`[turn] step ${i + 1}: ${tools.length ? tools.join(', ') : '(answer)'}${errors.length ? ` ERRORS ${errors.join(' | ')}` : ''}`);
+  });
+  console.log(`[turn] finish=${String(res.finishReason)} steps=${res.steps?.length ?? 0} textLen=${res.text?.length ?? 0}`);
+}
+
 // ---------------------------------------------------------------- direct
 class DirectRuntime implements AgentRuntime {
   readonly mode = 'direct' as const;
@@ -50,6 +65,16 @@ class DirectRuntime implements AgentRuntime {
     const res = await this.agent.generate(messages, {
       maxSteps: MAX_ITERATIONS,
     });
+    logTurn(res);
+    if (res.error) throw res.error instanceof Error ? res.error : new Error(String(res.error));
+    if (!res.text) {
+      return {
+        text: '',
+        status: 'NO_ANSWER',
+        iterations: res.steps?.length,
+        error: `model returned no text (finishReason=${res.finishReason}, steps=${res.steps?.length}/${MAX_ITERATIONS})`,
+      };
+    }
     remember(threadId, prompt, res.text);
     return { text: res.text, status: 'COMPLETED', iterations: res.steps?.length };
   }
