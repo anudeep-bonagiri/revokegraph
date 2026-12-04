@@ -19,6 +19,7 @@
     "@a2a-js/sdk": "1.3.0",
     "@diagrid/agent-mastra": "0.2.0",
     "@mastra/core": "1.78.0",
+    "@opentelemetry/auto-instrumentations-node": "0.81.2",
     "@relate/relate": "1.5.0",
     "express": "^5.1.0",
     "tsx": "^4.20.0",

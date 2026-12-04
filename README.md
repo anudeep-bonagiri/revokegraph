@@ -140,9 +140,34 @@ nasiko deploy .
 nasiko chat --agent graph-sre-agent "Who should I page about stuck orders?"
 ```
 
-Deployed agents send LLM calls through Nasiko's router (`OPENAI_BASE_URL`, short-lived token). Cost shows up per agent, and `nasiko observe` gives traces. Its orchestrator can route questions to your agent among others. So build a second agent, deploy both, and let Nasiko pick.
+#### What shows up in the Nasiko console
 
-> Inside a Nasiko container the default is `RUNNER=direct`. Durable mode needs the container to reach a Catalyst project: set the Dapr/Catalyst connection variables from your Diagrid project as `nasiko secrets`. It's a stretch goal, not a requirement.
+Deploy in **direct mode** (the image default, `RUNNER=direct`) and the console fills itself. Your agent pushes nothing; Nasiko records the calls it routes:
+
+| In the console | Where it comes from |
+| --- | --- |
+| The agent, its status and logs (`nasiko ps`, `nasiko logs graph-sre-agent -f`) | The deployment; anything the agent prints |
+| Chats and requests | Every A2A call goes through Nasiko's proxy |
+| Tokens and cost per agent, user and session | Nasiko points the agent at its LLM router (`OPENAI_BASE_URL`, and a token as `OPENAI_API_KEY`); `src/model.ts` picks that up |
+| Traces (`nasiko observe`) | OpenTelemetry spans to the collector Nasiko injects (`OTEL_*`) |
+
+**The one requirement: forward `traceparent`.** Nasiko identifies the user and session from the W3C `traceparent` header on each A2A request, and its LLM router **rejects calls without it (403)**. The `Dockerfile` handles this with OpenTelemetry auto-instrumentation (`NODE_OPTIONS=--require @opentelemetry/auto-instrumentations-node/register`). It reads `traceparent` on the incoming request, adds it to every outgoing `fetch` (the LLM calls), and exports spans. Keep that line if you change the Dockerfile, and keep LLM calls on `fetch`-based clients.
+
+To try the same setup outside Docker:
+
+```bash
+NODE_OPTIONS="--require @opentelemetry/auto-instrumentations-node/register" \
+OTEL_NODE_ENABLED_INSTRUMENTATIONS=http,undici OTEL_TRACES_EXPORTER=console \
+node --import tsx src/a2a/server.ts
+```
+
+Send a request with a `traceparent` header. The printed spans for the incoming request and the LLM calls share its trace id.
+
+Nasiko's orchestrator can also route questions to your agent among others. Build a second agent, deploy both, and let Nasiko pick.
+
+> **Durable mode on Nasiko isn't supported yet.** Model calls in durable mode run inside Dapr workflow activities, which don't carry the request's trace context, so Nasiko's router would reject them (403). They would also need Catalyst connection secrets. Use direct mode on Nasiko and durable mode with `diagrid dev run`. Carrying `traceparent` into the workflow (e.g. passing it in the workflow input and setting it as a header on the model) is a good stretch goal.
+>
+> The same rule applies if you add tools through Nasiko's MCP gateway: `tools/call` also needs the forwarded `traceparent`.
 
 ---
 
