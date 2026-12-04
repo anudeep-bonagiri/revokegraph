@@ -251,6 +251,7 @@ src/
 
 - **Swap the domain.** Replace `data/seed/entities.json` and `data/docs/`, adjust the labels in `build-graph.ts`, run `npm run graph:build`, and update `INSTRUCTIONS` in `src/agent.ts` and `AgentCard.json`.
 - **Real embeddings.** `EMBEDDER=openai npm run graph:build`. The embedder is recorded in the graph, and the search tool uses the same one at query time. The default `hash` embedder is a deterministic bag-of-words toy so everything runs offline. Beat it.
+- **Benchmark before and after.** `npm run bench` asks five standard questions, checks each answer for the facts it must contain, and prints time, steps, tokens and a score per model. Compare models with `npm run bench -- openai/gpt-4.1-mini openai/gpt-5-mini@low` (`@low` etc. sets reasoning effort), and add your own questions in `scripts/bench.ts`. A first run here: `gpt-5-mini@low` scored 5/5 at a ~14 s median, and `gpt-4.1-mini` 1/5 at ~5 s (it passed names where tools expect ids, then gave up on empty results).
 - **Add a tool.** Copy `exploreNeighborhood`, change the Cypher, then add it to `graphTools`. Keep outputs small: they go into the context window and, in durable mode, into a workflow checkpoint.
 
 See **[IDEAS.md](IDEAS.md)** for hack prompts.
