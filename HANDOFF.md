@@ -5,8 +5,9 @@
 > gone from that branch. Read **`BUILD_NOTES.md`** first: everything we hit and fixed, plus a
 > checklist of what's still unverified on Nasiko. Most of this file still applies (Catalyst, Nasiko,
 > Relate facts). Read "Mastra"/"npm"/`src/*.ts` below as history. Key differences:
-> - **Deploy to Nasiko with `--writable`** (`nasiko upload <zip> --writable`). CrewAI needs a writable
->   dir. Without it the container crash-loops with no logs (v0.2.0 did).
+> - **Read-only filesystem:** CrewAI writes under HOME at import, and Nasiko Free has NO writable path
+>   (`--writable` is refused: "not on Free"). The Dockerfile creates CrewAI's dirs at build time.
+>   See BUILD_NOTES.md item 8. Don't tell participants to use `--writable`.
 > - The traceparent fix is now `sre_agent/trace.py`: encoded in the workflow instance id, so it
 >   doesn't depend on in-memory state and survives restarts.
 > - The Python SDK **does** write the agent-registry record, so "Waiting to register" should be gone.
@@ -98,8 +99,8 @@ llm-config walkthrough, etc.) is preserved on the **`classic`** branch.
 - Agent `graph-sre-agent`, id `063f7919-0a84-4c0c-9adf-9ef2ac2a8a78`, currently v0.1.9 (direct mode, OpenAI embeddings graph), state may be parked.
 - LLM config `my-openai` (openai/gpt-5-mini; embedding openai/text-embedding-3-small via secret `OPENAI_API_KEY`;
   `--embedding-model-override`) is **attached** to the agent.
-- **CrewAI version (crewai branch): deploy with `--writable`**. The default container has no writable
-  dir at all, and CrewAI can't even be imported without one. See BUILD_NOTES.md item 8. Build logs:
+- **CrewAI version (crewai branch):** the container has no writable dir at all, and `--writable` /
+  "Persistent storage" is refused on Free. The image pre-creates CrewAI's dirs at build time (BUILD_NOTES.md item 8). Build logs:
   `GET /api/builds/<id>/logs` (Bearer token from `~/.nasiko/config.json`). The logs of a crash-looping
   pod came back empty.
 - Quirks (all documented on `classic` README "Debugging a deploy"):

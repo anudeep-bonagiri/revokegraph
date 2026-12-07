@@ -102,13 +102,23 @@ With only a temp dir writable, a full durable turn works, traceparent included.
 So **CrewAI needs at least one writable directory**, and Nasiko's default agent
 container evidently has none.
 
-**Did (fix):**
-- The guard in `sre_agent/__init__.py` picks the first writable directory of
-  `$TMPDIR`, `/tmp`, `/dev/shm` and `/workspace` and points both `HOME` and `TMPDIR`
-  at it. If none is writable it exits with
-  `FATAL: no writable directory ... deploy with --writable`.
-- Deploy with **`nasiko upload <zip> --writable`**. That mounts a per-agent
-  `/workspace` volume, and per Nasiko's runtime source also a `/tmp` tmpfs.
+**Did (second try, v0.2.1):** redeploy with `nasiko upload --writable`. **Nasiko refused it:**
+`Writable agents are not on Free. Upgrade to Individual to run writable agents.`
+Hackathon participants will be on Free, so the agent must run with **nothing writable**.
+
+**Did (fix, v0.2.2):**
+- `mkdir(parents=True, exist_ok=True)` succeeds on a read-only filesystem when the
+  directory already exists. So the **Dockerfile imports the agent once at build time**,
+  with the runtime `HOME=/app/.home` and `CREWAI_STORAGE_DIR=graph-sre-agent`, and CrewAI
+  creates exactly the directories it wants inside the image.
+- `sre_agent/__init__.py` uses the first writable dir if there is one. Otherwise it
+  sets `HOME=/app/.home` and `tempfile.tempdir`/`TMPDIR=/app/.home/tmp`.
+  `gettempdir()` returns `tempfile.tempdir` without testing it, which gets
+  portalocker past its import.
+- Side effect: the build-time import generates `crewai/credentials/secret.key` in the
+  image. It is CrewAI's local key for CrewAI+ logins, and this agent never uses it.
+- **Verified locally** under `sandbox-exec` with every write denied: the server starts,
+  and a full durable turn through Catalyst completes with the traceparent on both LLM calls.
 
 Repro command (all writes denied, with an optional writable dir):
 `sandbox-exec -p '(version 1)(allow default)(deny file-write* (subpath "/"))(allow file-write* (literal "/dev/null"))' .venv/bin/serve`
@@ -167,7 +177,7 @@ id competes for its workflows. Stop old local runs and old Nasiko deployments
 ## Still to verify on Nasiko
 
 - [x] The trimmed build succeeds (v0.2.0, build `19358015`).
-- [ ] The container starts with `--writable` (item 8). Without it, v0.2.0 crash-looped.
+- [ ] v0.2.2 starts on Nasiko Free with no writable dir (item 8). v0.2.0 crash-looped, and `--writable` was refused on Free.
 - [ ] A real question gets an answer, with no 403 in `nasiko logs`.
 - [ ] The workflow shows up in Catalyst under Monitor → Workflows, and the Agents
       page no longer says "Waiting to register".
