@@ -115,6 +115,11 @@ Hackathon participants will be on Free, so the agent must run with **nothing wri
   sets `HOME=/app/.home` and `tempfile.tempdir`/`TMPDIR=/app/.home/tmp`.
   `gettempdir()` returns `tempfile.tempdir` without testing it, which gets
   portalocker past its import.
+- **Gotcha: the writable setting sticks.** After the refused `--writable` upload, the agent
+  stayed marked writable, so a plain `nasiko upload` (v0.2.2) was refused the same way.
+  The CLI has no flag to turn it off. The upload API does, and so does the web UI's
+  **Persistent storage** switch: `POST /api/agents/upload` with the multipart field
+  `writable=false`. So don't try `--writable` on Free.
 - Side effect: the build-time import generates `crewai/credentials/secret.key` in the
   image. It is CrewAI's local key for CrewAI+ logins, and this agent never uses it.
 - **Verified locally** under `sandbox-exec` with every write denied: the server starts,
