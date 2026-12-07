@@ -125,14 +125,21 @@ class NasikoCompat:
             chunks.append(msg.get("body", b""))
             more = msg.get("more_body", False)
         body = b"".join(chunks)
+        hdrs = {k.decode().lower(): v.decode(errors="replace") for k, v in scope["headers"]}
         try:
             req = json.loads(body)
             role = req.get("params", {}).get("message", {}).get("role", "")
             if req.get("method") in _V03_TO_V10 and str(role).startswith("ROLE_"):
                 req["method"] = _V03_TO_V10[req["method"]]
                 body = json.dumps(req).encode()
-        except (ValueError, AttributeError):
-            pass
+            elif req.get("method") in _V03_TO_V10:
+                log.info("a2a compat: kept %s role=%r keys=%s", req.get("method"), role, sorted(req))
+        except (ValueError, AttributeError, TypeError) as e:
+            # Shape only, never content: helps when a proxy changes the body.
+            log.warning(
+                "a2a compat: unparsed body (%s) len=%d encoding=%s type=%s head=%r",
+                type(e).__name__, len(body), hdrs.get("content-encoding"), hdrs.get("content-type"), body[:16],
+            )
         sent = False
 
         async def replay():
