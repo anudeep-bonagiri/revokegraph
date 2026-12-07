@@ -33,3 +33,9 @@ packages = ["sre_agent"]
 
 [tool.uv]
 package = true
+# Keep the image small (Nasiko's build runner ran out of disk). CrewAI depends on
+# lancedb (+ pyarrow) for its built-in memory/RAG, which this agent doesn't use.
+# These overrides drop them; remove the lines if you add CrewAI memory.
+override-dependencies = [
+    "lancedb; sys_platform == 'never'",
+]
