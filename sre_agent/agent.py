@@ -1,7 +1,7 @@
 """The agent, defined once: a single CrewAI Agent with the graph tools.
 
 Change the instructions or tools here. durable.py runs this agent as a Dapr
-workflow on Diagrid Catalyst; server.py exposes it over A2A.
+workflow on Diagrid; server.py exposes it over A2A.
 """
 
 import os

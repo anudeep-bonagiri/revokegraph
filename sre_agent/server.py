@@ -8,7 +8,7 @@ Endpoints
   POST /                              JSON-RPC, A2A v1.0 and v0.3 method names
   GET  /healthz                       liveness
 
-If the Catalyst connection is missing, the server still starts and every task
+If the Diagrid connection is missing, the server still starts and every task
 fails with the setup instructions, so they show up in Nasiko's chat panel
 instead of a crash loop.
 """

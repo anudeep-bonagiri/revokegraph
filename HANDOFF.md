@@ -1,9 +1,13 @@
 # HANDOFF — building the "simple" version
 
+> **Naming (from the user, 2026-12-07):** "Diagrid Catalyst" is the OLD name. The durable execution
+> platform is now **Diagrid**, its web UI is the **Diagrid Console**, and the hosted offering (and its
+> free plan) is **Diagrid Cloud**. Use these names in docs and code.
+>
 > **2026-12-07 update: Mastra is out, CrewAI is in.** Branch **`crewai`** (off `simple`) ports the
 > agent to **Python**: CrewAI + `diagrid[crewai]` + `relate-db` + `a2a-sdk`. The TypeScript code is
 > gone from that branch. Read **`BUILD_NOTES.md`** first: everything we hit and fixed, plus a
-> checklist of what's still unverified on Nasiko. Most of this file still applies (Catalyst, Nasiko,
+> checklist of what's still unverified on Nasiko. Most of this file still applies (Diagrid, Nasiko,
 > Relate facts). Read "Mastra"/"npm"/`src/*.ts` below as history. Key differences:
 > - **Read-only filesystem:** CrewAI writes under HOME at import, and Nasiko Free has NO writable path
 >   (`--writable` is refused: "not on Free"). The Dockerfile creates CrewAI's dirs at build time.
@@ -11,6 +15,10 @@
 > - The traceparent fix is now `sre_agent/trace.py`: encoded in the workflow instance id, so it
 >   doesn't depend on in-memory state and survives restarts.
 > - The Python SDK **does** write the agent-registry record, so "Waiting to register" should be gone.
+> - **Nasiko's chat client sends a v0.3 method name with a v1.0 body.** `NasikoCompat` in server.py fixes
+>   it up (BUILD_NOTES item 13). Test the A2A path locally with `nasiko chat http://localhost:8000 "hi"`.
+> - **Once an agent is marked writable, plain `nasiko upload` keeps that and Free refuses it.** Reset with the
+>   UI's Persistent storage switch, or `POST /api/agents/upload` with `writable=false`.
 > - Commands: `uv sync`, `uv run serve | ask | bench | tools-demo | graph-build | graph-query`.
 
 Read this first if you're a new agent picking up this repo. It records the goal,
@@ -20,7 +28,7 @@ plan with acceptance checks. Delete this file in the final PR.
 ## Goal
 
 A **fully simplified** hackathon starter that does one path well:
-**Mastra agent → durable on Diagrid Catalyst (Dapr Workflows) → deployed on Nasiko → GraphRAG over a read-only Relate `.rl` file**,
+**Mastra agent → durable on Diagrid (Dapr Workflows) → deployed on Nasiko → GraphRAG over a read-only Relate `.rl` file**,
 driven by participants from the **Nasiko and Diagrid web UIs** (minimal CLI).
 Plus a section on viewing the `.rl` graph in a Neo4j Browser via `relate serve`.
 
@@ -35,13 +43,13 @@ llm-config walkthrough, etc.) is preserved on the **`classic`** branch.
    - Don't keep the `hash` embedder (it's just word overlap again).
    - OpenAI embeddings = optional exercise for later (show a paraphrase query full-text misses,
      e.g. "customers billed twice" vs "charged twice").
-2. **Durable-only** on Nasiko (RUNNER=durable), connecting to Catalyst with 4 env vars (no `diagrid dev run`).
+2. **Durable-only** on Nasiko (RUNNER=durable), connecting to Diagrid with 4 env vars (no `diagrid dev run`).
 3. **Branch:** default plan = new branch `simple` → PR to `main` (user hasn't explicitly confirmed; ask if unsure).
 
 ## Verified facts (with evidence, 2026-12-04..07)
 
-### Diagrid Catalyst
-- A container connects to Catalyst with exactly these env vars (what `diagrid dev run` injects):
+### Diagrid
+- A container connects to Diagrid with exactly these env vars (what `diagrid dev run` injects):
   `DAPR_APP_ID=graph-sre-agent`, `DAPR_GRPC_ENDPOINT=https://grpc-prj14647515.cloud.r1.diagrid.io:443`,
   `DAPR_HTTP_ENDPOINT=https://http-prj14647515.cloud.r1.diagrid.io:443`, `DAPR_API_TOKEN=<secret>`.
   Verified: durable A2A server started locally WITHOUT dev run using only these → worker connected, workflow completed.
@@ -122,7 +130,7 @@ llm-config walkthrough, etc.) is preserved on the **`classic`** branch.
       environment variables at runtime... Restart or redeploy the agent to apply a change." Overrides org secrets of the same name.
     - Org-wide: **Organization → Settings → Secrets**. Every agent you own gets them; `OPENAI_API_KEY` is already there,
       shown on the agent as "Inherited".
-    - So the 4 `DAPR_*` values go in the agent's Secrets (or org Secrets if one Catalyst project serves all agents).
+    - So the 4 `DAPR_*` values go in the agent's Secrets (or org Secrets if one Diagrid project serves all agents).
   - Agent page has **Try it** (chat), **Start**, **Stop**, Overview / Activity / Versions / Builds / MCP / Access / Settings / Details tabs.
   - "Import from GitHub" path: **still unconfirmed.** Ask the user, or use zip upload via Builds → "Deploy a new version".
   - Nasiko source is useful to read: `git clone --depth 1 https://github.com/Nasiko-Labs/nasiko` (llm-router/src/resolver, cli/src).
@@ -151,7 +159,7 @@ llm-config walkthrough, etc.) is preserved on the **`classic`** branch.
    (shows in Nasiko's chat panel). Replace the current fail-fast `assertSidecarReachable` exit for the server path.
 6. **Deploy durable to Nasiko**: DAPR_* as env, `DAPR_API_TOKEN` as a **secret**; `RUNNER=durable` default in the image;
    deploy via clean `git archive` zip (`nasiko upload x.zip --name graph-sre-agent --version 0.2.0`) or `nasiko deploy . -y`;
-   then stop+start. Accept when: real question answered, no 403 in logs, workflow visible in Catalyst, spend in Nasiko.
+   then stop+start. Accept when: real question answered, no 403 in logs, workflow visible in Diagrid, spend in Nasiko.
 7. **Restart test** (crash recovery on Nasiko) → decide README claim / traceparent-in-threadId.
 8. **Strip** CLI-flow bits (they live on `classic`): `dev-catalyst*.yaml`, `scripts/durable-setup.sh`, durable:* scripts,
    direct runtime (only after 6 passes), llm-config CLI walkthrough, deploy troubleshooting table, bench:nasiko (maybe keep `bench`).

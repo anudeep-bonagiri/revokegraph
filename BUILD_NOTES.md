@@ -32,7 +32,7 @@ wrapper reads the traceparent back out of `ctx.workflow_id`. `sre_agent/llm.py`
 wraps `litellm.completion` once and adds it as `extra_headers`. Nothing is held only
 in memory, so an activity that resumes after a restart still sends the header.
 
-**Verified:** using the mock LLM and the `default` Catalyst project, both
+**Verified:** using the mock LLM and the `default` Diagrid project, both
 `/chat/completions` calls carried the exact inbound trace id.
 
 ### 2. Diagrid's LLM activity passes nothing but the model name
@@ -123,12 +123,12 @@ Hackathon participants will be on Free, so the agent must run with **nothing wri
 - Side effect: the build-time import generates `crewai/credentials/secret.key` in the
   image. It is CrewAI's local key for CrewAI+ logins, and this agent never uses it.
 - **Verified locally** under `sandbox-exec` with every write denied: the server starts,
-  and a full durable turn through Catalyst completes with the traceparent on both LLM calls.
+  and a full durable turn through Diagrid completes with the traceparent on both LLM calls.
 
 Repro command (all writes denied, with an optional writable dir):
 `sandbox-exec -p '(version 1)(allow default)(deny file-write* (subpath "/"))(allow file-write* (literal "/dev/null"))' .venv/bin/serve`
 
-### 9. Missing Catalyst connection shouldn't crash-loop
+### 9. Missing Diagrid connection shouldn't crash-loop
 
 **Did:** the server starts anyway (`/healthz` reports `"durable": false`). Every
 A2A task fails with the setup instructions, so they show up in Nasiko's chat panel.
@@ -163,13 +163,40 @@ instead. If you have Docker, reproduce Nasiko's runtime locally:
 ### 12. Old workers on the same app id
 
 Two leftover TypeScript test servers were still connected as workers for
-`graph-sre-agent`. Any process that registers a worker under the same Catalyst app
+`graph-sre-agent`. Any process that registers a worker under the same Diagrid app
 id competes for its workflows. Stop old local runs and old Nasiko deployments
 (`nasiko stop` + `nasiko start` after a redeploy) before testing.
 
+### 13. Nasiko's chat client mixes A2A versions
+
+**Hit:** v0.2.2 ran on Nasiko, but every chat failed with
+`params.message.role Input should be 'agent' or 'user' [input_value='ROLE_USER']`.
+`nasiko chat` (and so, presumably, the web UI's Try it) sends the **v0.3 method name**
+`message/stream` with a **v1.0 body**: `A2A-Version: 1.0`, `role: "ROLE_USER"`, and parts
+like `{"text": ...}` without `kind`. The Python `a2a-sdk` routes by method name to its
+strict v0.3 adapter, which rejects the v1.0 role. The TypeScript SDK had accepted it.
+
+**Did:** `NasikoCompat` in `sre_agent/server.py` is a small ASGI middleware. When the body
+is v1.0-shaped (role starts with `ROLE_`), it renames `message/send` → `SendMessage` and
+`message/stream` → `SendStreamingMessage` before the SDK sees the request. Plain v0.3
+requests are untouched.
+
+**How we found it:** point `nasiko chat http://localhost:<port> "hi"` at a tiny server
+that prints the JSON-RPC body. `nasiko chat` against a local `uv run serve` is the
+quickest end-to-end check of the A2A path, and it sends its own `traceparent`.
+
+### 14. Testing tips we learned the hard way
+
+- `nasiko logs` and the logs API return **nothing** for a pod that crashes at startup.
+  Reproduce locally instead (item 8's `sandbox-exec` command, or `docker run --read-only`).
+- `nasiko upload` without `--version` uses `AgentCard.json`'s version. Bump it per deploy,
+  so the Versions/Builds tabs tell attempts apart.
+- A fresh deploy can be *Pending* for a minute or two while the ~540 MB image is pulled.
+  Chats get `503 agent workload is not running` until then.
+
 ## Good news
 
-- **The agent registers with Catalyst now.** The Python SDK writes
+- **The agent registers with Diagrid now.** The Python SDK writes
   `agents:default:graph-sre-agent` (framework CrewAI) to the project's
   `agent-registry` store. The TypeScript SDK never did this, which is why the agent
   page said "Waiting to register".
@@ -182,8 +209,8 @@ id competes for its workflows. Stop old local runs and old Nasiko deployments
 ## Still to verify on Nasiko
 
 - [x] The trimmed build succeeds (v0.2.0, build `19358015`).
-- [ ] v0.2.2 starts on Nasiko Free with no writable dir (item 8). v0.2.0 crash-looped, and `--writable` was refused on Free.
-- [ ] A real question gets an answer, with no 403 in `nasiko logs`.
-- [ ] The workflow shows up in Catalyst under Monitor → Workflows, and the Agents
+- [x] v0.2.2 starts on Nasiko Free with no writable dir (item 8): running, 0 restarts. v0.2.0 crash-looped, and `--writable` was refused on Free.
+- [ ] v0.2.3 (A2A compat, item 13): a real question gets an answer, with no 403 in `nasiko logs`.
+- [ ] The workflow shows up in Diagrid under Monitor → Workflows, and the Agents
       page no longer says "Waiting to register".
 - [ ] Crash recovery: restart mid-turn and watch the resumed activities.

@@ -3,7 +3,7 @@
     uv run ask "Who is on call for the team that owns checkout-api?"
 
 Needs the same 4 DAPR_* values as the server (see .env.example). The turn runs
-as a workflow on Diagrid Catalyst; watch it under Monitor -> Workflows.
+as a workflow on Diagrid; watch it under Monitor -> Workflows.
 """
 
 import asyncio

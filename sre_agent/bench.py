@@ -7,7 +7,7 @@
 Each question lists facts the answer must contain (checked against the graph).
 Score = facts found / facts expected. Add your own questions after changing
 the graph, the tools or the instructions, to check answers don't get worse.
-Runs through Catalyst like a real turn, so it needs the DAPR_* values too.
+Runs through Diagrid like a real turn, so it needs the DAPR_* values too.
 """
 
 import asyncio

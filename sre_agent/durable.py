@@ -1,11 +1,11 @@
-"""Durable execution: the CrewAI agent as a Dapr workflow on Diagrid Catalyst.
+"""Durable execution: the CrewAI agent as a Dapr workflow on Diagrid.
 
 Diagrid's `DaprWorkflowAgentRunner` turns the agent loop into a workflow: every
 LLM call and every tool call is a workflow activity whose result is
 checkpointed, so a turn survives a crash and resumes where it stopped. Each
-turn shows up in the Catalyst console under Monitor -> Workflows.
+turn shows up in the Diagrid Console under Monitor -> Workflows.
 
-Connection: set the 4 values from the Catalyst console (Agents -> your agent ->
+Connection: set the 4 values from the Diagrid Console (Agents -> your agent ->
 Authentication details): DAPR_APP_ID, DAPR_GRPC_ENDPOINT, DAPR_HTTP_ENDPOINT,
 DAPR_API_TOKEN. No local sidecar or `diagrid dev run` needed.
 
@@ -44,7 +44,7 @@ def missing_env() -> list[str]:
 
 
 SETUP_HINT = (
-    "Durable mode needs your Diagrid Catalyst connection. In the Catalyst console open "
+    "Durable mode needs your Diagrid connection. In the Diagrid Console open "
     "Agents -> {agent} -> Authentication details and copy the values into these environment "
     "variables (on Nasiko: the agent's Settings -> Secrets, then restart): {missing}."
 )

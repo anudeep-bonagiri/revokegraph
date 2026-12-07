@@ -1,7 +1,7 @@
 [project]
 name = "graph-sre-agent"
 version = "0.2.0"
-description = "Hackathon starter: CrewAI agent + Relate GraphRAG (.rl) + Diagrid Catalyst durable execution + Nasiko A2A deploy"
+description = "Hackathon starter: CrewAI agent + Relate GraphRAG (.rl) + Diagrid durable execution + Nasiko A2A deploy"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "a2a-sdk[http-server]==1.4.0",

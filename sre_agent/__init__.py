@@ -1,4 +1,4 @@
-"""Graph SRE agent: CrewAI + Diagrid Catalyst (durable) + Relate GraphRAG, served over A2A."""
+"""Graph SRE agent: CrewAI + Diagrid (durable) + Relate GraphRAG, served over A2A."""
 
 import os
 
