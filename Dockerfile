@@ -17,10 +17,14 @@ RUN uv sync --frozen --no-dev \
  # unreadable graph only as "internal error".
  && chmod -R a+rX /app
 
-# Nasiko runs containers on a READ-ONLY filesystem. Nothing may write at runtime:
-#  - no .pyc files (they were compiled at build time above)
-#  - CrewAI keeps its storage/telemetry state under HOME: point HOME at /tmp
-#    and turn CrewAI telemetry off
+# Nasiko runs containers on a READ-ONLY root filesystem.
+#  ⚠ CrewAI needs at least ONE writable directory: importing it creates dirs under
+#    HOME, and a dependency calls tempfile.gettempdir() at import time. On Nasiko,
+#    deploy with `--writable` (gives /workspace + a /tmp tmpfs). Without it, the
+#    container crash-loops. sre_agent/__init__.py points HOME and TMPDIR at the
+#    first writable dir, or exits with a FATAL line saying so.
+#  - no .pyc files at runtime (they were compiled at build time above)
+#  - CrewAI telemetry off
 #  - LiteLLM: use the bundled model cost map instead of downloading one
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \

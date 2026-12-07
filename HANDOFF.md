@@ -1,5 +1,17 @@
 # HANDOFF — building the "simple" version
 
+> **2026-12-07 update: Mastra is out, CrewAI is in.** Branch **`crewai`** (off `simple`) ports the
+> agent to **Python**: CrewAI + `diagrid[crewai]` + `relate-db` + `a2a-sdk`. The TypeScript code is
+> gone from that branch. Read **`BUILD_NOTES.md`** first: everything we hit and fixed, plus a
+> checklist of what's still unverified on Nasiko. Most of this file still applies (Catalyst, Nasiko,
+> Relate facts). Read "Mastra"/"npm"/`src/*.ts` below as history. Key differences:
+> - **Deploy to Nasiko with `--writable`** (`nasiko upload <zip> --writable`). CrewAI needs a writable
+>   dir. Without it the container crash-loops with no logs (v0.2.0 did).
+> - The traceparent fix is now `sre_agent/trace.py`: encoded in the workflow instance id, so it
+>   doesn't depend on in-memory state and survives restarts.
+> - The Python SDK **does** write the agent-registry record, so "Waiting to register" should be gone.
+> - Commands: `uv sync`, `uv run serve | ask | bench | tools-demo | graph-build | graph-query`.
+
 Read this first if you're a new agent picking up this repo. It records the goal,
 the decisions made, what has been **verified**, the live account state, and the
 plan with acceptance checks. Delete this file in the final PR.
@@ -86,6 +98,10 @@ llm-config walkthrough, etc.) is preserved on the **`classic`** branch.
 - Agent `graph-sre-agent`, id `063f7919-0a84-4c0c-9adf-9ef2ac2a8a78`, currently v0.1.9 (direct mode, OpenAI embeddings graph), state may be parked.
 - LLM config `my-openai` (openai/gpt-5-mini; embedding openai/text-embedding-3-small via secret `OPENAI_API_KEY`;
   `--embedding-model-override`) is **attached** to the agent.
+- **CrewAI version (crewai branch): deploy with `--writable`**. The default container has no writable
+  dir at all, and CrewAI can't even be imported without one. See BUILD_NOTES.md item 8. Build logs:
+  `GET /api/builds/<id>/logs` (Bearer token from `~/.nasiko/config.json`). The logs of a crash-looping
+  pod came back empty.
 - Quirks (all documented on `classic` README "Debugging a deploy"):
   - Builds `linux/amd64` → base image must be `node:22-trixie-slim` (Relate x86 lib needs glibc ≥2.39).
   - Runs as uid 65534 on a **read-only FS** → compile with esbuild to `dist/server.mjs`, run plain `node`; `chmod -R a+rX /app`.
