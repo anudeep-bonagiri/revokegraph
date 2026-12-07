@@ -91,14 +91,27 @@ the A2A `contextId` plus the new message (last 6 turns, kept in memory).
 credentials key in `crewai_core/token_manager.py`, and others). On a read-only
 filesystem the import crashes. `CREWAI_TRACING_ENABLED=false` alone doesn't stop it.
 
-**Did:** `sre_agent/__init__.py` checks HOME before CrewAI loads. If HOME isn't
-writable, it moves HOME to the first writable dir of `$TMPDIR`, `/tmp` or `/dev/shm`.
-If none is writable, it logs a warning. CrewAI telemetry and tracing are off by
-default. Nasiko's open-source runtime gives read-only containers a `/tmp` tmpfs. The
-hosted Kubernetes setup isn't in the open-source repo; `nasiko upload --writable` is
-the fallback.
+**Did (first try):** move HOME to a writable temp dir if HOME isn't writable.
+That wasn't enough on Nasiko. v0.2.0 built fine, then went into
+**CrashLoopBackOff** with no logs (the logs API returns nothing for the crashed pod).
 
-**Verified:** locally with a read-only HOME and a writable TMPDIR. Not yet verified on Nasiko.
+**Reproduced locally** with macOS `sandbox-exec` denying every file write.
+CrewAI's dependency `portalocker` calls `tempfile.gettempdir()` at import time, and
+that call raises `No usable temporary directory found` when nothing is writable.
+With only a temp dir writable, a full durable turn works, traceparent included.
+So **CrewAI needs at least one writable directory**, and Nasiko's default agent
+container evidently has none.
+
+**Did (fix):**
+- The guard in `sre_agent/__init__.py` picks the first writable directory of
+  `$TMPDIR`, `/tmp`, `/dev/shm` and `/workspace` and points both `HOME` and `TMPDIR`
+  at it. If none is writable it exits with
+  `FATAL: no writable directory ... deploy with --writable`.
+- Deploy with **`nasiko upload <zip> --writable`**. That mounts a per-agent
+  `/workspace` volume, and per Nasiko's runtime source also a `/tmp` tmpfs.
+
+Repro command (all writes denied, with an optional writable dir):
+`sandbox-exec -p '(version 1)(allow default)(deny file-write* (subpath "/"))(allow file-write* (literal "/dev/null"))' .venv/bin/serve`
 
 ### 9. Missing Catalyst connection shouldn't crash-loop
 
@@ -153,8 +166,8 @@ id competes for its workflows. Stop old local runs and old Nasiko deployments
 
 ## Still to verify on Nasiko
 
-- [ ] The trimmed build succeeds.
-- [ ] The container starts on the read-only filesystem (item 8).
+- [x] The trimmed build succeeds (v0.2.0, build `19358015`).
+- [ ] The container starts with `--writable` (item 8). Without it, v0.2.0 crash-looped.
 - [ ] A real question gets an answer, with no 403 in `nasiko logs`.
 - [ ] The workflow shows up in Catalyst under Monitor → Workflows, and the Agents
       page no longer says "Waiting to register".
