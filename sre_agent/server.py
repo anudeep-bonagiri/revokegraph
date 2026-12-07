@@ -104,6 +104,49 @@ class GraphAgentExecutor(AgentExecutor):
         raise NotImplementedError("cancel is not supported")
 
 
+_V03_TO_V10 = {"message/send": "SendMessage", "message/stream": "SendStreamingMessage"}
+
+
+class NasikoCompat:
+    """Nasiko's A2A client calls the v0.3 method names (`message/stream`) with a
+    v1.0 body (`A2A-Version: 1.0`, role `ROLE_USER`, parts without `kind`). The
+    Python SDK routes by method name to its strict v0.3 adapter, which rejects
+    `ROLE_USER`. When the body is v1.0-shaped, use the v1.0 method name."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        chunks, more = [], True
+        while more:
+            msg = await receive()
+            chunks.append(msg.get("body", b""))
+            more = msg.get("more_body", False)
+        body = b"".join(chunks)
+        try:
+            req = json.loads(body)
+            role = req.get("params", {}).get("message", {}).get("role", "")
+            if req.get("method") in _V03_TO_V10 and str(role).startswith("ROLE_"):
+                req["method"] = _V03_TO_V10[req["method"]]
+                body = json.dumps(req).encode()
+        except (ValueError, AttributeError):
+            pass
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if sent:
+                return await receive()
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        headers = [(k, v) for k, v in scope["headers"] if k != b"content-length"]
+        headers.append((b"content-length", str(len(body)).encode()))
+        await self.app({**scope, "headers": headers}, replay, send)
+
+
 def graph_self_check() -> None:
     """Open the graph at boot and log the outcome, so a broken deploy says why
     in the platform's logs (tool errors otherwise only reach the model)."""
@@ -156,7 +199,7 @@ def main() -> None:
 
     setup_logging()
     graph_self_check()
-    uvicorn.run(build_app(), host="0.0.0.0", port=PORT, log_config=None)
+    uvicorn.run(NasikoCompat(build_app()), host="0.0.0.0", port=PORT, log_config=None)
 
 
 if __name__ == "__main__":
