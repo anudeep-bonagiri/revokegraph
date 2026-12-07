@@ -53,18 +53,20 @@ flowchart LR
    ```bash
    git archive --format=zip -o graph-sre-agent.zip HEAD
    ```
-2. **Upload it.** In the Nasiko console choose **Deploy** and upload the zip.
-   Leave **Advanced → Persistent storage** **off**. The free plan refuses it, and the agent doesn't
+2. **Upload it.** In the Nasiko console choose **Deploy** and upload the zip *(menu names
+   unconfirmed on hosted Nasiko)*. Leave **Advanced → Persistent storage** **off**. The free plan refuses it, and the agent doesn't
    need it. The first build takes several minutes, because CrewAI's dependencies are large.
 3. **Add the Diagrid values.** Open the agent, go to **Settings → Secrets**, and add the four
    `DAPR_*` values from step 1 (Name / Value → *Add or replace*). The agent reads secrets as
-   environment variables. Secrets set at **Organization → Settings → Secrets** apply to every agent
+   environment variables **when it starts**, so restart it after adding them (step 5). Secrets set at **Organization → Settings → Secrets** apply to every agent
    you own.
 4. **Give it a model.** Your OpenAI key goes in an **LLM config attached to the agent**. Deployed
    agents call models through Nasiko's router, which uses that config, not your `.env`. Without one,
    the agent falls back to a small free platform allowance that a few questions use up. Keep the
-   config's model in step with the agent's (`gpt-5-mini` by default).
-5. **Start it** with **Start** on the agent page (a new deploy can show *Stopped*). It may show
+   config's model in step with the agent's (`gpt-5-mini` by default). *(Where to attach it in the
+   web UI is unconfirmed. The CLI way is at the bottom: `nasiko llm-config attach`.)*
+5. **Restart it.** After adding the secrets, **Stop** and then **Start** the agent (a new deploy can
+   also show *Stopped*). If it was already running, it doesn't have the secrets yet. It may show
    *Pending* for a minute or two while the image downloads. Then open **Try it** and ask:
    *"If redis-sessions goes down, what breaks, and has that happened before?"*
 
@@ -174,8 +176,8 @@ model comes from the attached LLM config.
 **Speed vs. quality.** A question is a chain of model calls, so **latency ≈ steps × time per step**.
 Reasoning effort sets the time per step, and good tools cut the number of steps. With
 `gpt-5-mini@low` this agent scores **5/5** on `uv run bench` in about 65 s for all five questions
-(roughly 8–18 s each). Default (medium) effort is several times slower without better answers on
-these questions. Non-reasoning models are faster but take tool results literally, which is why the
+(roughly 8–18 s each). In earlier measurements (the TypeScript version), default (medium) effort
+was about 3× slower without better answers on these questions. Non-reasoning models are faster but take tool results literally, which is why the
 tools resolve names as well as ids and never come back empty.
 
 ## Known limitations
@@ -246,7 +248,7 @@ diagrid agent get graph-sre-agent --project default -o json   # token: .status.a
 
 | Symptom | Fix |
 | --- | --- |
-| Chat says *Durable mode needs your Diagrid connection…* | One of the four `DAPR_*` secrets is missing. Add it, then restart the agent |
+| Chat says *Durable mode needs your Diagrid connection…* | A `DAPR_*` secret is missing, or was added after the agent started. Add all four, then **Stop + Start** the agent |
 | Chat returns 503 *agent workload is not running* | **Start** the agent, or wait out *Pending*. `nasiko deployments ls` shows the real state |
 | Upload refused: *Writable agents are not on Free* | Turn **Persistent storage** off in the console (the CLI can't), then upload again |
 | *Today's free model calls are used up* | Attach an LLM config to the agent (step 2.4) |
