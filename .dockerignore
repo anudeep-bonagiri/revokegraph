@@ -1,5 +1,9 @@
-node_modules
+.venv
 .git
 .env
 .nasiko
+**/__pycache__
 *.log
+data/*.scratch.rl
+node_modules
+dist

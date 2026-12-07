@@ -1,0 +1,163 @@
+"""A2A server: exposes the agent over the Agent-to-Agent protocol so Nasiko
+(or any A2A client / other agent) can discover and call it.
+
+    uv run serve        # http://localhost:8000
+
+Endpoints
+  GET  /.well-known/agent-card.json   agent card (also /.well-known/agent.json)
+  POST /                              JSON-RPC, A2A v1.0 and v0.3 method names
+  GET  /healthz                       liveness
+
+If the Catalyst connection is missing, the server still starts and every task
+fails with the setup instructions, so they show up in Nasiko's chat panel
+instead of a crash loop.
+"""
+
+import json
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import uvicorn
+from a2a.helpers.proto_helpers import new_task_from_user_message, new_text_part
+from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.events import EventQueue
+from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
+from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
+from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from . import db
+from .durable import DurableAgent
+
+log = logging.getLogger("sre_agent.server")
+
+PORT = int(os.environ.get("PORT", "8000"))
+PUBLIC_URL = os.environ.get("PUBLIC_URL", f"http://localhost:{PORT}/")
+
+
+def load_card() -> AgentCard:
+    """AgentCard.json (repo root) is the single source of truth: Nasiko reads it
+    at deploy time, and we serve the same identity and skills at runtime."""
+    f = json.loads(Path("AgentCard.json").read_text())
+    return AgentCard(
+        name=f["name"],
+        description=f["description"],
+        version=f["version"],
+        provider=AgentProvider(**f["provider"]) if f.get("provider") else None,
+        # Both protocol versions on one endpoint: Nasiko's client tries v0.3 first.
+        supported_interfaces=[
+            AgentInterface(url=PUBLIC_URL, protocol_binding="JSONRPC", protocol_version="1.0"),
+            AgentInterface(url=PUBLIC_URL, protocol_binding="JSONRPC", protocol_version="0.3"),
+        ],
+        capabilities=AgentCapabilities(streaming=True, push_notifications=False),
+        default_input_modes=["text/plain"],
+        default_output_modes=["text/plain"],
+        skills=[
+            AgentSkill(
+                id=s["id"], name=s["name"], description=s["description"],
+                tags=s.get("tags", []), examples=s.get("examples", []),
+                input_modes=["text/plain"], output_modes=["text/plain"],
+            )
+            for s in f["skills"]
+        ],
+    )
+
+
+class GraphAgentExecutor(AgentExecutor):
+    def __init__(self, agent: DurableAgent, startup_error: str | None) -> None:
+        self.agent = agent
+        self.startup_error = startup_error
+
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        task = context.current_task
+        if task is None:
+            task = new_task_from_user_message(context.message)
+            await event_queue.enqueue_event(task)
+        updater = TaskUpdater(event_queue, task.id, task.context_id)
+
+        def say(text: str):
+            return updater.new_agent_message([new_text_part(text)])
+
+        await updater.start_work(say("Searching the knowledge graph…"))
+        try:
+            if self.startup_error:
+                raise RuntimeError(self.startup_error)
+            prompt = context.get_user_input().strip()
+            if not prompt:
+                raise ValueError("Send a text message with your question.")
+            headers = context.call_context.state.get("headers", {}) if context.call_context else {}
+            # contextId == conversation, so follow-up questions keep context.
+            answer = await self.agent.ask(prompt, task.context_id, headers.get("traceparent"))
+            await updater.add_artifact([new_text_part(answer)], name="answer")
+            await updater.complete()
+        except Exception as e:
+            log.error("task %s failed: %s", task.id, e)
+            await updater.failed(say(f"Agent error: {e}"))
+
+    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        # A turn is one workflow; terminating it on cancel is a riff.
+        raise NotImplementedError("cancel is not supported")
+
+
+def graph_self_check() -> None:
+    """Open the graph at boot and log the outcome, so a broken deploy says why
+    in the platform's logs (tool errors otherwise only reach the model)."""
+    ctx = f"uid={os.getuid()} cwd={os.getcwd()}"
+    try:
+        n = db.read("MATCH (n) RETURN count(n) AS nodes")[0]["nodes"]
+        log.info("[graph] OK %s nodes=%s (%s)", db.GRAPH_PATH, n, ctx)
+    except Exception as e:
+        log.error("[graph] FAILED to open %s (%s): %s", db.GRAPH_PATH, ctx, e)
+
+
+def build_app() -> Starlette:
+    agent = DurableAgent()
+    startup_error: str | None = None
+    try:
+        agent.start()
+    except Exception as e:
+        startup_error = str(e)
+        log.error("durable runtime not started: %s", e)
+
+    card = load_card()
+    handler = DefaultRequestHandler(
+        agent_executor=GraphAgentExecutor(agent, startup_error),
+        task_store=InMemoryTaskStore(),
+        agent_card=card,
+    )
+
+    async def healthz(_):
+        return JSONResponse({"ok": True, "durable": startup_error is None})
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        log.info("%s listening on %s", card.name, PUBLIC_URL)
+        yield
+        agent.shutdown()
+
+    return Starlette(
+        routes=[
+            Route("/healthz", healthz),
+            *create_agent_card_routes(card),
+            *create_agent_card_routes(card, card_url="/.well-known/agent.json"),
+            *create_jsonrpc_routes(handler, "/", enable_v0_3_compat=True),
+        ],
+        lifespan=lifespan,
+    )
+
+
+def main() -> None:
+    from .logs import setup_logging
+
+    setup_logging()
+    graph_self_check()
+    uvicorn.run(build_app(), host="0.0.0.0", port=PORT, log_config=None)
+
+
+if __name__ == "__main__":
+    main()

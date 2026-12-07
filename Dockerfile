@@ -1,36 +1,32 @@
-# Debian 13 (trixie) on purpose: Relate's native library needs glibc >= 2.39
-# (node:22-slim is Debian 12 with glibc 2.36; Alpine/musl is not supported).
-FROM node:22-trixie-slim
+# Python 3.12 (CrewAI and Diagrid's SDK need < 3.14) on Debian 13 (trixie).
+FROM python:3.12-slim-trixie
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 WORKDIR /app
-ENV NODE_ENV=production
 
-COPY package.json package-lock.json ./
-# Installs the @relate/relate-linux-<arch> native package for the image's arch.
-RUN npm ci --omit=dev --no-audit --no-fund
+# Dependencies first (cached layer), from the lockfile, into /app/.venv.
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-COPY --chown=node:node . .
-# Compile TypeScript at build time so the container runs plain `node`.
-# Platforms like Nasiko run containers as an arbitrary user (e.g. 65534) on a
-# read-only filesystem; tsx needs a writable /tmp cache and would crash there.
-RUN npm run build && chmod -R a+rX /app
-# a+rX: Nasiko (and Kubernetes generally) may run the container as a different
-# user than `node`. Everything must be world-readable; data/orbital.rl is 0600
-# locally, and Relate reports an unreadable file only as "internal error".
-USER node
+COPY . .
+RUN uv sync --frozen --no-dev \
+ # a+rX: Nasiko (and Kubernetes generally) runs the container as an arbitrary
+ # user (e.g. 65534). Everything must be world-readable; Relate reports an
+ # unreadable graph only as "internal error".
+ && chmod -R a+rX /app
 
-ENV PORT=8000 RUNNER=direct
+# Nasiko runs containers on a READ-ONLY filesystem. Nothing may write at runtime:
+#  - no .pyc files (they were compiled at build time above)
+#  - CrewAI keeps its storage/telemetry state under HOME: point HOME at /tmp
+#    and turn CrewAI telemetry off
+#  - LiteLLM: use the bundled model cost map instead of downloading one
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    CREWAI_DISABLE_TELEMETRY=true OTEL_SDK_DISABLED=true \
+    LITELLM_LOCAL_MODEL_COST_MAP=True \
+    PORT=8000
 
-# OpenTelemetry auto-instrumentation (required on Nasiko):
-#  - picks up the W3C `traceparent` from each inbound A2A request (http server)
-#  - forwards it on outbound LLM calls made with fetch (undici), which is how
-#    Nasiko's LLM router attributes tokens/cost to the user + session. Calls
-#    WITHOUT it are rejected with 403.
-#  - exports spans to the collector Nasiko injects via OTEL_* env vars.
-ENV NODE_OPTIONS="--require @opentelemetry/auto-instrumentations-node/register" \
-    OTEL_NODE_ENABLED_INSTRUMENTATIONS="http,undici" \
-    OTEL_NODE_RESOURCE_DETECTORS="env,host,os,process"
-
+USER 65534
 EXPOSE 8000
-# Plain node (not npx/tsx): the OTel instrumentation loads in the agent process itself,
-# and nothing needs to write to disk at runtime.
-CMD ["node", "dist/server.mjs"]
+CMD ["serve"]
