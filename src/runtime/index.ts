@@ -14,6 +14,8 @@ import type { Agent } from '@mastra/core/agent';
 
 import { AGENT_NAME, createAgent } from '../agent';
 import { describeModel, resolveModel } from '../model';
+import { graphTools } from '../tools/graph-tools';
+import { rememberTurn, traceModelInvoker, traceTools } from './trace';
 
 export type Turn = { prompt: string; threadId: string };
 export type TurnResult = { text: string; status: string; iterations?: number; error?: string };
@@ -162,6 +164,10 @@ class DurableRuntime implements AgentRuntime {
       maxIterations: MAX_ITERATIONS,
       invokeTimeoutSeconds: Number(process.env['INVOKE_TIMEOUT_SECONDS'] ?? 300),
     });
+    // Carry the A2A request's traceparent into the Dapr activities (see trace.ts).
+    // Tools are wrapped before start(): the bridge builds its tool invokers then.
+    traceTools(graphTools as never);
+    this.runner.setModelInvoker(traceModelInvoker(this.runner.modelInvoker));
     this.dispose = this.runner.registerShutdownHandlers();
     await this.runner.start();
     this.started = true;
@@ -170,12 +176,18 @@ class DurableRuntime implements AgentRuntime {
 
   async ask({ prompt, threadId }: Turn): Promise<TurnResult> {
     if (!this.runner) throw new Error('durable runtime not started');
-    const result = await this.runner.invoke({
-      prompt,
-      threadId,
-      maxIterations: MAX_ITERATIONS,
-      messages: histories.get(threadId) ?? [],
-    });
+    const forget = rememberTurn(threadId);
+    let result;
+    try {
+      result = await this.runner.invoke({
+        prompt,
+        threadId,
+        maxIterations: MAX_ITERATIONS,
+        messages: histories.get(threadId) ?? [],
+      });
+    } finally {
+      forget();
+    }
     if (result.text) remember(threadId, prompt, result.text);
     return { text: result.text, status: String(result.status), iterations: result.iterations, error: result.error };
   }
