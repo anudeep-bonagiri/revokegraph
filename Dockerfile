@@ -11,24 +11,28 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .
+# CrewAI creates directories under HOME when imported, and Nasiko (Free) gives the
+# container NO writable path at runtime. So import the agent once here, at build
+# time, with the runtime HOME: CrewAI creates exactly the dirs it wants, and at
+# runtime mkdir(exist_ok=True) finds them. sre_agent/__init__.py also points
+# tempfile at /app/.home/tmp. (The generated crewai/credentials/secret.key is
+# CrewAI's local key for CrewAI+ logins; this agent never uses it.)
+ENV HOME=/app/.home CREWAI_STORAGE_DIR=graph-sre-agent
 RUN uv sync --frozen --no-dev \
+ && mkdir -p /app/.home/tmp \
+ && OPENAI_API_KEY=build .venv/bin/python -c "import sre_agent.server; from sre_agent.agent import create_agent; create_agent()" \
  # a+rX: Nasiko (and Kubernetes generally) runs the container as an arbitrary
  # user (e.g. 65534). Everything must be world-readable; Relate reports an
  # unreadable graph only as "internal error".
  && chmod -R a+rX /app
 
-# Nasiko runs containers on a READ-ONLY root filesystem.
-#  ⚠ CrewAI needs at least ONE writable directory: importing it creates dirs under
-#    HOME, and a dependency calls tempfile.gettempdir() at import time. On Nasiko,
-#    deploy with `--writable` (gives /workspace + a /tmp tmpfs). Without it, the
-#    container crash-loops. sre_agent/__init__.py points HOME and TMPDIR at the
-#    first writable dir, or exits with a FATAL line saying so.
-#  - no .pyc files at runtime (they were compiled at build time above)
-#  - CrewAI telemetry off
-#  - LiteLLM: use the bundled model cost map instead of downloading one
+# Nasiko runs containers on a READ-ONLY root filesystem with nothing writable
+# (on the Free plan; "Persistent storage"/--writable needs a paid plan). So:
+#  - the HOME dirs above are created at build time
+#  - no .pyc files at runtime (compiled at build time)
+#  - CrewAI telemetry/tracing off; LiteLLM uses its bundled model cost map
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    HOME=/tmp \
     CREWAI_DISABLE_TELEMETRY=true OTEL_SDK_DISABLED=true \
     LITELLM_LOCAL_MODEL_COST_MAP=True \
     PORT=8000

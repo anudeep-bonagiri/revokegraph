@@ -30,12 +30,17 @@ def _readonly_fs_guard() -> None:
             os.environ["HOME"] = os.path.join(d, "home")
             os.makedirs(os.environ["HOME"], exist_ok=True)
             return
-    # CrewAI's dependencies (e.g. portalocker) call tempfile.gettempdir() at
-    # import, which fails outright with no writable directory. Say why.
-    raise SystemExit(
-        "FATAL: no writable directory (HOME, $TMPDIR, /tmp, /dev/shm, /workspace). CrewAI needs one. "
-        "On Nasiko deploy with --writable (mounts /workspace and a /tmp tmpfs)."
-    )
+    # Nothing is writable (Nasiko Free: read-only root, no /tmp). Fall back to the
+    # directories the image created at build time (see Dockerfile): mkdir with
+    # exist_ok succeeds on a read-only filesystem when the directory exists, and
+    # tempfile.gettempdir() returns tempfile.tempdir without testing it.
+    import tempfile
+
+    home = os.environ.get("SRE_AGENT_RO_HOME", "/app/.home")
+    os.environ["HOME"] = home
+    os.environ["TMPDIR"] = tempfile.tempdir = os.path.join(home, "tmp")
+
+
 os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
 os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
 _readonly_fs_guard()
