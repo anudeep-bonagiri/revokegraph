@@ -160,12 +160,18 @@ built or tested locally. We used Nasiko's server-side build (`nasiko upload <zip
 instead. If you have Docker, reproduce Nasiko's runtime locally:
 `docker run --rm --platform linux/amd64 --read-only --user 65534 -e OPENAI_API_KEY=dummy <image>`
 
-### 12. Old workers on the same app id
+### 12. Old workers on the same app id (it bit us twice)
 
 Two leftover TypeScript test servers were still connected as workers for
 `graph-sre-agent`. Any process that registers a worker under the same Diagrid app
 id competes for its workflows. Stop old local runs and old Nasiko deployments
 (`nasiko stop` + `nasiko start` after a redeploy) before testing.
+
+**Seen for real:** while testing locally with `nasiko chat http://localhost:...`, the
+*deployed* agent's logs showed it running workflows for the local session. Both connected
+as `graph-sre-agent` to the same Diagrid project, and whichever worker is free takes the
+next step. During a workshop, either use a separate Diagrid agent (app id) for local runs,
+or stop the deployed agent while testing locally.
 
 ### 13. Nasiko's chat client mixes A2A versions
 
@@ -180,6 +186,13 @@ strict v0.3 adapter, which rejects the v1.0 role. The TypeScript SDK had accepte
 is v1.0-shaped (role starts with `ROLE_`), it renames `message/send` → `SendMessage` and
 `message/stream` → `SendStreamingMessage` before the SDK sees the request. Plain v0.3
 requests are untouched.
+
+**Oddity:** v0.2.3 had this fix, was the only running deployment and the active
+version, yet Nasiko chats still hit the strict adapter. v0.2.4 only added a diagnostic
+log line, and it worked on the first try. The diagnostic never fired, so the request was
+rewritten. Most likely the v0.2.3 chats were still served by the previous pod right after
+`stop`/`start`. We didn't prove it. **If a fix seems not to take, redeploy, wait a minute,
+and check the logs' `Started server process` time against your chat.**
 
 **How we found it:** point `nasiko chat http://localhost:<port> "hi"` at a tiny server
 that prints the JSON-RPC body. `nasiko chat` against a local `uv run serve` is the
@@ -210,7 +223,11 @@ quickest end-to-end check of the A2A path, and it sends its own `traceparent`.
 
 - [x] The trimmed build succeeds (v0.2.0, build `19358015`).
 - [x] v0.2.2 starts on Nasiko Free with no writable dir (item 8): running, 0 restarts. v0.2.0 crash-looped, and `--writable` was refused on Free.
-- [ ] v0.2.3 (A2A compat, item 13): a real question gets an answer, with no 403 in `nasiko logs`.
-- [ ] The workflow shows up in Diagrid under Monitor → Workflows, and the Agents
-      page no longer says "Waiting to register".
+- [x] v0.2.4 on Nasiko Free: "If redis-sessions goes down…" answered correctly through
+      `nasiko chat -a graph-sre-agent` (Nasiko proxy + LLM router). Logs show `traceparent=yes`
+      and no 403. The workflow is `COMPLETED` in Diagrid (13 s, 2 LLM iterations).
+- [x] The workflow exists in Diagrid (checked via the workflow API).
+- [ ] Seen in the Diagrid Console: Monitor → Workflows, and the Agents page no longer saying
+      "Waiting to register" (needs a look/screenshot from a human).
+- [ ] The web UI's **Try it** chat (only `nasiko chat` has been tested).
 - [ ] Crash recovery: restart mid-turn and watch the resumed activities.
