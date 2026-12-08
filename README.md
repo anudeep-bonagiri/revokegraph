@@ -16,10 +16,10 @@ and on-call are never fully written down). That's GraphRAG.
 
 ```mermaid
 flowchart LR
-    you([You, or another agent]) -- chat / A2A --> nasiko[Nasiko<br/>front door: hosts the agent]
-    nasiko --> agent[CrewAI agent<br/>reasons and picks tools]
-    agent <-- checkpoints every step --> diagrid[Diagrid<br/>crash-proof execution:<br/>resumes where it stopped]
-    agent -- read-only Cypher --> rl[(Relate<br/>knowledge graph<br/>data/orbital.rl)]
+    you([You in the Nasiko console<br/>or another agent]) -- A2A --> nasiko[Nasiko<br/>gateway · LLM router · cost · logs]
+    nasiko --> agent[CrewAI agent<br/>sre_agent/]
+    agent <-- every LLM + tool call<br/>is a checkpoint --> diagrid[Diagrid<br/>durable workflows · crash recovery<br/>agent identity · workflow history]
+    agent -- read-only Cypher --> rl[(data/orbital.rl<br/>Relate graph)]
 ```
 
 ---
