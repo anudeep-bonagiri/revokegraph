@@ -253,6 +253,18 @@ live flow for the same user and session. So (`sre_agent/recovery.py`):
   activity and the next message land on the same restarted process. With several replicas,
   keep it in a Diagrid state store.
 - A cleaner fix belongs in Nasiko (a resume path like HITL's). We filed a report.
+- **Verified on Nasiko (v0.2.6, 2026-12-08):** `#crash` at 18:08:22 → `Peer disconnected`.
+  By 18:08:51 the restarted container had resumed the workflow, and the LLM call got
+  `403 … does not resolve to a live flow`, so the activity waited. "continue" in the same session
+  at 18:09:23 → `turn attach` → `resuming … under a new live flow` → `turn done iterations=2`.
+  The chat got "↻ Recovered after a restart. Your earlier question (…) was finished from its
+  last checkpoint" plus the correct blast-radius answer, 8 s after "continue". Nothing was redone.
+- **UX gotcha:** `nasiko chat` doesn't make a `--new` chat that crashed the "current"
+  conversation, so a plain `nasiko chat -a graph-sre-agent "continue"` went to the *previous*
+  conversation. Use `--session-id <crashed session>`. The web UI's Try it stays in the chat you
+  typed in (not yet tested after a crash).
+- `nasiko deployments ls` still showed restart count 0 after the crash, so don't rely on it
+  to see crashes.
 
 **Another gotcha from testing this:** right after `nasiko stop`, a pod that is still
 terminating can keep taking Diagrid workflow work for a while. A local test on the same app
@@ -285,5 +297,6 @@ minutes after stopping, or use a separate Diagrid agent (app id) for local tests
 - [x] Nasiko **Try it** (user's screenshot): "who is on call for all of the various teams?"
       was answered correctly for all 5 teams in 15.6 s.
 - [x] Crash recovery locally: resumes and completes (item 15).
-- [ ] Crash recovery on Nasiko: resumes, but the resumed LLM call is refused by Nasiko's router
-      ("traceparent does not resolve to a live flow"), so the workflow FAILS (item 15). Needs a decision.
+- [x] Crash recovery on Nasiko with "continue" (v0.2.6, item 15). Without "continue", the
+      resumed question can't finish on the router.
+- [ ] Crash + "continue" in the web UI's Try it.
