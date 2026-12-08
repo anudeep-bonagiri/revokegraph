@@ -259,6 +259,21 @@ live flow for the same user and session. So (`sre_agent/recovery.py`):
   at 18:09:23 → `turn attach` → `resuming … under a new live flow` → `turn done iterations=2`.
   The chat got "↻ Recovered after a restart. Your earlier question (…) was finished from its
   last checkpoint" plus the correct blast-radius answer, 8 s after "continue". Nothing was redone.
+- **Verified in the web UI (v0.2.6, 2026-12-08):** Try it with a `#crash` question showed
+  "The connection to the agent was lost before it finished replying… ended this turn as
+  failed" (buttons: Refresh status, Run again, Agent logs). The Diagrid Console showed the
+  resumed `call_llm_activity` in progress. Typing "continue" in that chat 7.3 min later
+  returned "↻ Recovered after a restart…" plus the correct answer. The Diagrid graph:
+  `call_llm_activity` 1.37 s → `execute_tool_activity` 37 s (killed, then re-run) →
+  `call_llm_activity` 7.31 min (waiting) → end. Nothing tells the user to type "continue",
+  so the README and the demo must say it. ("Run again" is untested: it may resend the
+  question in the same chat, which would work too.)
+- **Nasiko appends context to user messages:** the quoted question included "Current date
+  and time: … Use it to work out relative dates…", added by Nasiko's proxy
+  (`server/src/current_time.rs`). The recovered-answer text and our history store it too.
+- **The web UI's conversation id is a bare UUID** (e.g. `f6f09e8e-646a-…`). The CLI uses `ses_…`.
+  Either way it's the message's `contextId`, and the proxy only mints one when it's missing.
+- The Diagrid Console offers **"Rerun from this event"** on a workflow step.
 - **UX gotcha:** `nasiko chat` doesn't make a `--new` chat that crashed the "current"
   conversation, so a plain `nasiko chat -a graph-sre-agent "continue"` went to the *previous*
   conversation. Use `--session-id <crashed session>`. The web UI's Try it stays in the chat you
@@ -299,4 +314,4 @@ minutes after stopping, or use a separate Diagrid agent (app id) for local tests
 - [x] Crash recovery locally: resumes and completes (item 15).
 - [x] Crash recovery on Nasiko with "continue" (v0.2.6, item 15). Without "continue", the
       resumed question can't finish on the router.
-- [ ] Crash + "continue" in the web UI's Try it.
+- [x] Crash + "continue" in the web UI's Try it (item 15).
