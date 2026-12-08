@@ -35,8 +35,16 @@ flowchart LR
 
 1. Sign in to the Diagrid Console. A project called **`default`** is ready, with the state, pub/sub
    and agent-registry components already set up. Pick it in the project dropdown at the top.
-2. Go to **Manage → Agents** and create an agent named **`graph-sre-agent`**.
+2. Create an agent named **`graph-sre-agent`** (or any name: it becomes your `DAPR_APP_ID`).
+   In the console it's under **Manage → Agents** *(the create button's location is unconfirmed; if
+   you can't find it, use the [Diagrid CLI](#diagrid-cli))*:
+   ```bash
+   diagrid login
+   diagrid agent create graph-sre-agent --project default --wait
+   ```
    Until something connects, it shows **"Waiting to register"**. That's expected.
+   Each agent name is its own identity with its own workflows. Use a separate one (e.g.
+   `graph-sre-agent-dev`) for local runs, so they don't pick up your deployed agent's work.
 3. Open the agent and find **Authentication details**. Keep this page open. You'll copy four values
    into Nasiko:
 
@@ -255,9 +263,11 @@ same Diagrid workflows.
 ### Diagrid CLI
 
 ```bash
+# install: see https://docs.diagrid.io/catalyst/references/cli-reference/intro
 diagrid login
-diagrid project list                                    # endpoints for each project
-diagrid agent get graph-sre-agent --project default -o json   # token: .status.appIds[0].status.apiToken
+diagrid agent create graph-sre-agent --project default --wait # create the agent identity
+diagrid project list                                    # HTTP and GRPC URLs for each project
+diagrid agent get graph-sre-agent --project default -o json   # token: .status.appIds[0].status.apiToken (secret!)
 ```
 
 ### Troubleshooting
