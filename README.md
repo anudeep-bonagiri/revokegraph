@@ -56,32 +56,39 @@ flowchart LR
 2. **Upload it.** In the Nasiko console choose **Deploy** and upload the zip *(menu names
    unconfirmed on hosted Nasiko)*. Leave **Advanced → Persistent storage** **off**. The free plan refuses it, and the agent doesn't
    need it. The first build takes several minutes, because CrewAI's dependencies are large.
-3. **Add the Diagrid values.** Open the agent, go to **Settings → Secrets**, and add the four
-   `DAPR_*` values from step 1 (Name / Value → *Add or replace*). The agent reads secrets as
-   environment variables **when it starts**, so restart it after adding them (step 5). Secrets set at **Organization → Settings → Secrets** apply to every agent
-   you own.
+3. **Add the Diagrid values.** Open the agent (**Fleet → Agents → graph-sre-agent**) and scroll to
+   **Secrets**. Add the four `DAPR_*` values from step 1 (Name / Value → **Add or replace**). The agent
+   reads secrets as environment variables **when it starts**, so restart it after adding them
+   (step 5). Secrets you keep in your own **Settings → Secrets** apply to every agent you own. That's
+   where `OPENAI_API_KEY` shows up as *Inherited*.
 4. **Give it a model.** Your OpenAI key goes in an **LLM config attached to the agent**. Deployed
    agents call models through Nasiko's router, which uses that config, not your `.env`. Without one,
    the agent falls back to a small free platform allowance that a few questions use up. Keep the
    config's model in step with the agent's (`gpt-5-mini` by default). *(Where to attach it in the
    web UI is unconfirmed. The CLI way is at the bottom: `nasiko llm-config attach`.)*
-5. **Restart it.** After adding the secrets, **Stop** and then **Start** the agent (a new deploy can
-   also show *Stopped*). If it was already running, it doesn't have the secrets yet. It may show
-   *Pending* for a minute or two while the image downloads. Then open **Try it** and ask:
+5. **Restart it.** After adding the secrets, click **Stop** and then **Start** at the top of the agent
+   page (a new deploy can also show *Stopped*). If it was already running, it doesn't have the
+   secrets yet. It may show *Pending* for a minute or two while the image downloads. Then click
+   **Try it** and ask:
    *"If redis-sessions goes down, what breaks, and has that happened before?"*
 
 ## 3. Watch it in the consoles
 
 **Diagrid Console**
-- **Monitor → Workflows**: one `dapr.crewai.GraphSreAgent.workflow` run per question, with the input
-  (your question and its history), the output (the answer), and every LLM call and tool call as a
-  step in **History / Graph**.
-- **Manage → Agents → graph-sre-agent**: now registered (framework CrewAI, with its tools and
-  instructions).
+- **Manage → Agents → graph-sre-agent**: the agent is now registered. It shows the role, goal,
+  system instructions, **Available tools** (`blast_radius`, `who_is_on_call`, …), the model
+  (gpt-5-mini, max iterations 12), and **Agent workflows**: one run per question, *RUNNING* or
+  *COMPLETED*, with its duration.
+- **Monitor → Workflows**: click a `dapr.crewai.GraphSreAgent.workflow` run to see its input (your
+  question and its history) and output (the answer). The **Graph** tab shows each step:
+  `call_llm_activity` → `execute_tool_activity` → `call_llm_activity` … → end, with the time each
+  one took. **History** and **Relationships** have the details.
 - **Monitor → Topology**: the agent and the components it uses.
 
 **Nasiko console**
-- The agent's **Activity**: chats, logs, tokens and cost per user and session.
+- **Chat**: every conversation with the agent, with the answer time and **View trace** /
+  **View session**.
+- The agent's page: activity, logs, versions and builds, tokens and cost.
 
 **Why "durable" matters:** every LLM call and tool call is a checkpoint in Diagrid. If the agent
 crashes or restarts mid-question, the workflow picks up from the last finished step. It doesn't start

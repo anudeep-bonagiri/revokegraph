@@ -227,7 +227,9 @@ quickest end-to-end check of the A2A path, and it sends its own `traceparent`.
       `nasiko chat -a graph-sre-agent` (Nasiko proxy + LLM router). Logs show `traceparent=yes`
       and no 403. The workflow is `COMPLETED` in Diagrid (13 s, 2 LLM iterations).
 - [x] The workflow exists in Diagrid (checked via the workflow API).
-- [ ] Seen in the Diagrid Console: Monitor → Workflows, and the Agents page no longer saying
-      "Waiting to register" (needs a look/screenshot from a human).
-- [ ] The web UI's **Try it** chat (only `nasiko chat` has been tested).
+- [x] Diagrid Console (user's screenshots): the agent is **registered** (role, goal, tools, model,
+      max iterations), its **Agent workflows** are listed, and a run's **Graph** shows
+      `call_llm_activity` and `execute_tool_activity` steps through to `end`.
+- [x] Nasiko **Try it** (user's screenshot): "who is on call for all of the various teams?"
+      was answered correctly for all 5 teams in 15.6 s.
 - [ ] Crash recovery: restart mid-turn and watch the resumed activities.
