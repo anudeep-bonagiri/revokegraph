@@ -237,6 +237,28 @@ original A2A request's connection drops.** So on Nasiko, durability saves the wo
 far, but it can't finish the question with Nasiko's router after a crash. This was the "open
 risk" noted at the start of the port, now confirmed.
 
+**Did (v0.2.6): "say *continue*".** Any new message in the same conversation opens a new
+live flow for the same user and session. So (`sre_agent/recovery.py`):
+- When the router refuses a resumed LLM call for a dead flow, the activity **waits**
+  (`RECOVERY_WAIT_SECONDS`, default 900) for a newer `traceparent` from the same session,
+  then retries under it.
+- The server records each request's `traceparent` per session. If a question from that
+  session is waiting, the new request **attaches** to that workflow and returns
+  "↻ Recovered after a restart … finished from its last checkpoint", instead of starting a
+  new question.
+- Attribution stays strict: same user, same session, a live flow the agent is part of.
+- Verified locally with a mock router that refuses dead flows (`200 A` → crash →
+  `403 A`, waits → "continue" → `200 B` → recovered answer, 2 iterations, nothing redone).
+- The state is in process memory, which is enough for one replica because the resumed
+  activity and the next message land on the same restarted process. With several replicas,
+  keep it in a Diagrid state store.
+- A cleaner fix belongs in Nasiko (a resume path like HITL's). We filed a report.
+
+**Another gotcha from testing this:** right after `nasiko stop`, a pod that is still
+terminating can keep taking Diagrid workflow work for a while. A local test on the same app
+id got its activities run by that pod, which called Nasiko's real router. Wait a few
+minutes after stopping, or use a separate Diagrid agent (app id) for local tests.
+
 ## Good news
 
 - **The agent registers with Diagrid now.** The Python SDK writes

@@ -91,8 +91,16 @@ flowchart LR
 - The agent's page: activity, logs, versions and builds, tokens and cost.
 
 **Why "durable" matters:** every LLM call and tool call is a checkpoint in Diagrid. If the agent
-crashes or restarts mid-question, the workflow picks up from the last finished step. It doesn't start
-over or pay for those tokens again.
+crashes mid-question, the workflow picks up from the last finished step. It doesn't start over or pay
+for those tokens again.
+
+**See it happen.** Add the agent secret `CRASH_DEMO=1` and restart the agent. Then ask a question
+containing `#crash`, e.g. *"#crash Who is on call for the team that owns checkout-api?"*. The agent
+kills itself during its first tool call, like an out-of-memory crash, and the chat errors out.
+Nasiko restarts the container, and in the Diagrid Console the workflow carries on from its checkpoint.
+Then send **"continue"** in the same chat. Nasiko's router only serves LLM calls while a request is
+open, so your new message lets the recovered question finish, and you get its answer back.
+(Stop and Restart in the console don't show this: they let the question in progress finish first.)
 
 ## 4. See the graph
 
@@ -191,9 +199,10 @@ tools resolve names as well as ids and never come back empty.
 
 - **Conversation history is in memory** (per A2A conversation, text only), so a restart forgets it.
   Storing it in Diagrid state is a good riff.
-- **Crash recovery on Nasiko isn't tested yet.** Locally the workflow resumes after a restart, and
-  the trace header Nasiko's router needs survives too (it's encoded in the workflow id). Whether the
-  router still accepts a resumed call for an old request hasn't been checked.
+- **After a crash on Nasiko, the answer needs a nudge.** The resumed question waits (up to 15 minutes,
+  `RECOVERY_WAIT_SECONDS`) for your next message in the same chat, because Nasiko's router only serves
+  LLM calls for a request that's still open. Locally (no router) it finishes on its own. Recovery state
+  is in memory, which is fine for one replica.
 - **CrewAI runs as one agent here, not a Crew.** Diagrid's durable runner wraps a single `Agent`.
   Multi-agent ideas work best as several durable agents talking over A2A, with Nasiko routing between
   them.
