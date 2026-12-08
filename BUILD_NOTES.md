@@ -207,6 +207,26 @@ quickest end-to-end check of the A2A path, and it sends its own `traceparent`.
 - A fresh deploy can be *Pending* for a minute or two while the ~540 MB image is pulled.
   Chats get `503 agent workload is not running` until then.
 
+### 15. Stop and Restart don't interrupt a question: they drain it
+
+**Hit:** to test crash recovery we ran `nasiko restart`, and later `nasiko stop`, a few
+seconds into a long question. Both times the *same* process finished the question.
+`restart` didn't even replace the container (restart count 0, same `Started server process`
+time). After `stop`, the workflow completed 12 s later, before the new container existed.
+Kubernetes sends SIGTERM, and uvicorn stops taking new requests but waits for in-flight ones,
+and the in-flight request *is* the question. That's good behaviour, but it isn't a crash.
+
+**Did:** an opt-in **crash demo** in `sre_agent/durable.py`. With `CRASH_DEMO=1` (an agent
+secret on Nasiko), a question containing `#crash` hard-kills the process with `os._exit(1)`,
+like an OOM kill, during its first tool call. Only the process that *started* that question
+crashes, so the restarted process resumes the workflow instead of crashing again.
+
+**Verified locally:** while the process was dead the workflow sat at `RUNNING`. A fresh
+process with no request picked it up and completed it with the right answer, in 2 iterations
+in total, so the LLM call that finished before the crash wasn't repeated. The original
+caller's connection dies with the process. The answer shows up in the Diagrid Console
+(workflow output), not in the chat.
+
 ## Good news
 
 - **The agent registers with Diagrid now.** The Python SDK writes
