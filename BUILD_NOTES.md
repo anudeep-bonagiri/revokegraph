@@ -227,6 +227,16 @@ in total, so the LLM call that finished before the crash wasn't repeated. The or
 caller's connection dies with the process. The answer shows up in the Diagrid Console
 (workflow output), not in the chat.
 
+**On Nasiko (v0.2.5, `CRASH_DEMO=1`):** `#crash` killed the process and the chat got
+`Peer disconnected`. Diagrid resumed the workflow, and its tool calls ran, but the next LLM
+call failed 3 times and the workflow ended **FAILED** after 31 s:
+`traceparent does not resolve to a live flow (trace_id a8c4c5e9…)`.
+The header was right: same trace id, carried through the crash by `trace.py`. But **Nasiko's
+router only serves LLM calls for a flow that is still live, and the flow ends when the
+original A2A request's connection drops.** So on Nasiko, durability saves the work done so
+far, but it can't finish the question with Nasiko's router after a crash. This was the "open
+risk" noted at the start of the port, now confirmed.
+
 ## Good news
 
 - **The agent registers with Diagrid now.** The Python SDK writes
@@ -252,4 +262,6 @@ caller's connection dies with the process. The answer shows up in the Diagrid Co
       `call_llm_activity` and `execute_tool_activity` steps through to `end`.
 - [x] Nasiko **Try it** (user's screenshot): "who is on call for all of the various teams?"
       was answered correctly for all 5 teams in 15.6 s.
-- [ ] Crash recovery: restart mid-turn and watch the resumed activities.
+- [x] Crash recovery locally: resumes and completes (item 15).
+- [ ] Crash recovery on Nasiko: resumes, but the resumed LLM call is refused by Nasiko's router
+      ("traceparent does not resolve to a live flow"), so the workflow FAILS (item 15). Needs a decision.
