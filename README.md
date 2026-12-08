@@ -1,8 +1,9 @@
 # 🍕 Graph Agent Hackathon Starter
 
-A **CrewAI** agent that answers on-call questions from a **Relate** knowledge graph (GraphRAG over one
-read-only `.rl` file). It runs as a crash-proof durable workflow on **Diagrid** and is deployed and
-governed on **Nasiko**. You drive it from the Nasiko and Diagrid web consoles.
+A **[CrewAI](https://crewai.com)** agent that answers on-call questions from a **[Neo4j Relate](https://relatedb.ai)**
+knowledge graph (GraphRAG over one read-only `.rl` file). It runs as a crash-proof durable workflow on
+**[Diagrid](https://www.diagrid.io)** and is deployed and governed on **[Nasiko](https://www.nasiko.com)**. You drive it
+from the Nasiko and Diagrid web consoles.
 
 It works out of the box on a fictional company, **Orbital Pizza**: 15 microservices, 5 teams,
 10 engineers, 8 incidents, 6 runbooks, and the postmortems that tie them together. Ask it:
@@ -15,11 +16,12 @@ Good answers need **both** the text (postmortems say *why*) and the graph (owner
 and on-call are never fully written down). That's GraphRAG.
 
 ```mermaid
+%%{init: {"flowchart": {"diagramPadding": 130, "wrappingWidth": 280}}}%%
 flowchart LR
     you([You in the Nasiko console<br/>or another agent]) -- A2A --> nasiko[Nasiko<br/>gateway · LLM router · cost · logs]
     nasiko --> agent[CrewAI agent<br/>sre_agent/]
     agent <-- every LLM + tool call<br/>is a checkpoint --> diagrid[Diagrid<br/>durable workflows · crash recovery<br/>agent identity · workflow history]
-    agent -- read-only Cypher --> rl[(data/orbital.rl<br/>Relate graph)]
+    agent -- read-only Cypher --> rl[(data/orbital.rl<br/>Neo4j Relate graph)]
 ```
 
 ---
