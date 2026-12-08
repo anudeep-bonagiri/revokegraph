@@ -26,12 +26,27 @@ _IN_ID = re.compile(r"-t([0-9a-f]{32})s([0-9a-f]{16})f([0-9a-f]{2})-")
 _current: contextvars.ContextVar[str | None] = contextvars.ContextVar("traceparent", default=None)
 
 
+def session_key(session_id: str) -> str:
+    """The session id as it appears inside workflow instance ids."""
+    return re.sub(r"[^A-Za-z0-9_.]", "_", session_id)[:64]
+
+
 def workflow_id(session_id: str, traceparent: str | None) -> str:
     """A fresh workflow instance id for one turn, carrying the traceparent if any."""
-    safe_session = re.sub(r"[^A-Za-z0-9_.]", "_", session_id)[:64]
     m = _TRACEPARENT.match((traceparent or "").strip().lower())
     tp = f"-t{m[1]}s{m[2]}f{m[3]}" if m else ""
-    return f"sre-{safe_session}{tp}-{uuid.uuid4().hex[:8]}"
+    return f"sre-{session_key(session_id)}{tp}-{uuid.uuid4().hex[:8]}"
+
+
+def session_from_workflow_id(instance_id: str) -> str | None:
+    """Inverse of workflow_id() for the session part."""
+    m = re.match(r"^sre-([A-Za-z0-9_.]+?)(?:-t[0-9a-f]{32}s[0-9a-f]{16}f[0-9a-f]{2})?-[0-9a-f]{8}$", instance_id or "")
+    return m[1] if m else None
+
+
+def valid(traceparent: str | None) -> str | None:
+    tp = (traceparent or "").strip().lower()
+    return tp if _TRACEPARENT.match(tp) else None
 
 
 def traceparent_from_workflow_id(instance_id: str) -> str | None:
@@ -40,9 +55,9 @@ def traceparent_from_workflow_id(instance_id: str) -> str | None:
 
 
 @contextmanager
-def activity_scope(instance_id: str) -> Iterator[None]:
-    """Make this activity's LLM calls carry the turn's traceparent."""
-    token = _current.set(traceparent_from_workflow_id(instance_id))
+def activity_scope(traceparent: str | None) -> Iterator[None]:
+    """Make the LLM calls in this block carry `traceparent`."""
+    token = _current.set(traceparent)
     try:
         yield
     finally:

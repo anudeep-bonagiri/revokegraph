@@ -29,7 +29,7 @@ from diagrid.agent.crewai import (
 )
 from diagrid.agent.crewai import workflow as crewai_workflow
 
-from . import llm, trace
+from . import llm, recovery, trace
 from .agent import AGENT_NAME, EXPECTED_OUTPUT, create_agent
 
 log = logging.getLogger("sre_agent.durable")
@@ -51,9 +51,31 @@ SETUP_HINT = (
 
 
 def call_llm_with_trace(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
-    """Diagrid's LLM activity, run with the turn's traceparent in scope."""
-    with trace.activity_scope(ctx.workflow_id):
-        return crewai_workflow.call_llm_activity(ctx, input_data)
+    """Diagrid's LLM activity, run with the turn's traceparent in scope.
+
+    If Nasiko's router refuses the call because the turn's flow has ended (the
+    process crashed and the original request is gone), wait for a new request
+    in the same conversation and retry under its live flow (see recovery.py).
+    """
+    tp = trace.traceparent_from_workflow_id(ctx.workflow_id)
+    session = trace.session_from_workflow_id(ctx.workflow_id)
+    for _ in range(3):
+        try:
+            with trace.activity_scope(tp):
+                return crewai_workflow.call_llm_activity(ctx, input_data)
+        except Exception as e:
+            if recovery.DEAD_FLOW not in str(e) or not session:
+                raise
+            log.warning(
+                "flow for workflow=%s has ended; waiting up to %ss for a new message in this conversation",
+                ctx.workflow_id, int(recovery.RECOVERY_WAIT_SECONDS),
+            )
+            new = recovery.wait_for_live_traceparent(session, ctx.workflow_id, tp)
+            if not new:
+                raise
+            log.info("resuming workflow=%s under a new live flow", ctx.workflow_id)
+            tp = new
+    raise RuntimeError(f"workflow {ctx.workflow_id}: no live flow after 3 attempts")
 
 
 # ---------------------------------------------------------------- crash demo
@@ -108,6 +130,26 @@ class DurableAgent:
         if self._runner is None:
             raise RuntimeError("Runner not started")
         r = self._runner
+        client = r._workflow_client
+        assert client is not None
+        skey = trace.session_key(session_id)
+        traceparent = trace.valid(traceparent)
+        recovery.note_request(skey, traceparent)
+
+        # A question from this conversation was interrupted by a crash and is
+        # waiting for a live flow: this request provides it. Return that answer.
+        orphan = recovery.waiting_workflow(skey)
+        if orphan:
+            log.info("turn attach workflow=%s (recovering an interrupted question)", orphan)
+            question, answer = await self._result(orphan, with_question=True)
+            self._remember(session_id, question or prompt, answer)
+            return (
+                "↻ Recovered after a restart. Your earlier question"
+                + (f" (“{question}”)" if question else "")
+                + " was finished from its last checkpoint:\n\n"
+                + answer
+            )
+
         history = self._histories.get(session_id, [])
         messages = [*history, Message(role=MessageRole.USER, content=prompt)]
         wf_input = AgentWorkflowInput(
@@ -121,8 +163,6 @@ class DurableAgent:
         instance_id = trace.workflow_id(session_id, traceparent)
         if CRASH_DEMO and "#crash" in prompt:
             _started_here.add(instance_id)
-        client = r._workflow_client
-        assert client is not None
         log.info("turn start workflow=%s traceparent=%s", instance_id, "yes" if traceparent else "MISSING")
         await asyncio.to_thread(
             client.schedule_new_workflow,
@@ -130,6 +170,13 @@ class DurableAgent:
             input=wf_input.to_dict(),
             instance_id=instance_id,
         )
+        _, answer = await self._result(instance_id)
+        self._remember(session_id, prompt, answer)
+        return answer
+
+    async def _result(self, instance_id: str, with_question: bool = False) -> tuple[str | None, str]:
+        """Wait for a workflow to finish; return (its question, its answer)."""
+        client = self._runner._workflow_client  # type: ignore[union-attr]
         state = await asyncio.to_thread(
             client.wait_for_workflow_completion, instance_id, timeout_in_seconds=TURN_TIMEOUT_SECONDS
         )
@@ -142,14 +189,21 @@ class DurableAgent:
         out = AgentWorkflowOutput.from_dict(_json_loads(state.serialized_output))
         if out.status != "completed" or not out.final_response:
             raise RuntimeError(out.error or f"agent finished with status {out.status}")
-        answer = out.final_response
+        log.info("turn done workflow=%s iterations=%s", instance_id, out.iterations)
+        question = None
+        if with_question:
+            try:
+                question = _json_loads(state.serialized_input)["task_config"]["description"]
+            except (KeyError, TypeError, ValueError):
+                pass
+        return question, out.final_response
+
+    def _remember(self, session_id: str, prompt: str, answer: str) -> None:
         self._histories[session_id] = [
-            *history,
+            *self._histories.get(session_id, []),
             Message(role=MessageRole.USER, content=prompt),
             Message(role=MessageRole.ASSISTANT, content=answer),
         ][-HISTORY_TURNS * 2 :]
-        log.info("turn done workflow=%s iterations=%s", instance_id, out.iterations)
-        return answer
 
 
 def _json_loads(s: str | None) -> dict[str, Any]:
