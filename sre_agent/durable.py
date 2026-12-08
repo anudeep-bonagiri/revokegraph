@@ -56,6 +56,25 @@ def call_llm_with_trace(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
         return crewai_workflow.call_llm_activity(ctx, input_data)
 
 
+# ---------------------------------------------------------------- crash demo
+# CRASH_DEMO=1 plus "#crash" in a question kills this process (os._exit, like an
+# OOM kill or a lost node) during that question's first tool call. Only the
+# process that STARTED the question crashes, so after the platform restarts the
+# container, the new process resumes the workflow from its last checkpoint:
+# completed LLM calls aren't repeated, and the answer appears in the Diagrid
+# Console. (The original caller's connection dies with the process.)
+CRASH_DEMO = os.environ.get("CRASH_DEMO", "").lower() in ("1", "true", "yes")
+_started_here: set[str] = set()  # workflow ids whose turn began in this process
+
+
+def execute_tool_maybe_crash(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
+    if CRASH_DEMO and ctx.workflow_id in _started_here:
+        log.warning("CRASH_DEMO: killing the process mid-question (workflow=%s)", ctx.workflow_id)
+        logging.shutdown()
+        os._exit(1)
+    return crewai_workflow.execute_tool_activity(ctx, input_data)
+
+
 class Runner(DaprWorkflowAgentRunner):
     def _register_workflow_components(self) -> None:
         # Diagrid's registration, with our wrapper in place of its LLM activity
@@ -63,7 +82,7 @@ class Runner(DaprWorkflowAgentRunner):
         rt = self._workflow_runtime
         rt.register_workflow(crewai_workflow.agent_workflow, name=self.workflow_name)
         rt.register_activity(call_llm_with_trace, name="call_llm_activity")
-        rt.register_activity(crewai_workflow.execute_tool_activity, name="execute_tool_activity")
+        rt.register_activity(execute_tool_maybe_crash, name="execute_tool_activity")
 
 
 class DurableAgent:
@@ -100,6 +119,8 @@ class DurableAgent:
             max_iterations=r._max_iterations,
         )
         instance_id = trace.workflow_id(session_id, traceparent)
+        if CRASH_DEMO and "#crash" in prompt:
+            _started_here.add(instance_id)
         client = r._workflow_client
         assert client is not None
         log.info("turn start workflow=%s traceparent=%s", instance_id, "yes" if traceparent else "MISSING")
