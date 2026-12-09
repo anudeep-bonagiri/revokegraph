@@ -20,7 +20,7 @@ and on-call are never fully written down). That's GraphRAG.
 flowchart LR
     you([You in the Nasiko console<br/>or another agent]) -- A2A --> nasiko[Nasiko<br/>gateway · LLM router · cost · logs]
     subgraph proc [agent process]
-        agent[CrewAI agent<br/>sre_agent/]
+        agent[CrewAI agent<br/>instructions + 8 graph tools<br/>search · blast radius · on-call · Cypher …]
         engine[Neo4j Relate engine<br/>Python SDK · graph in memory]
     end
     nasiko --> agent
