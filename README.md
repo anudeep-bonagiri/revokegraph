@@ -16,17 +16,21 @@ Good answers need **both** the text (postmortems say *why*) and the graph (owner
 and on-call are never fully written down). That's GraphRAG.
 
 ```mermaid
-%%{init: {"flowchart": {"diagramPadding": 300, "wrappingWidth": 280}}}%%
+%%{init: {"flowchart": {"diagramPadding": 160, "wrappingWidth": 280}}}%%
 flowchart LR
     you([You in the Nasiko console<br/>or another agent]) -- A2A --> nasiko[Nasiko<br/>gateway · LLM router · cost · logs]
+    diagrid[Diagrid<br/>durable workflows · crash recovery<br/>agent identity · workflow history]
     subgraph proc [agent process]
         agent[CrewAI agent<br/>instructions + 8 graph tools<br/>search · blast radius · on-call · Cypher]
         engine[Neo4j Relate engine<br/>Python SDK · graph in memory]
     end
+    rl[(data/orbital.rl<br/>graph file on disk)]
     nasiko --> agent
-    agent <-- runs the agent loop<br/>checkpoints every step --> diagrid[Diagrid<br/>durable workflows · crash recovery<br/>agent identity · workflow history]
+    nasiko ~~~ diagrid
+    agent <-- runs the agent loop<br/>checkpoints every step --> diagrid
     agent -- Cypher<br/>in-process call --> engine
-    engine -- loads read-only --> rl[(data/orbital.rl<br/>graph file on disk)]
+    agent ~~~ rl
+    engine -- loads read-only --> rl
 ```
 
 ---
