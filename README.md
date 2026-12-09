@@ -19,9 +19,14 @@ and on-call are never fully written down). That's GraphRAG.
 %%{init: {"flowchart": {"diagramPadding": 130, "wrappingWidth": 280}}}%%
 flowchart LR
     you([You in the Nasiko console<br/>or another agent]) -- A2A --> nasiko[Nasiko<br/>gateway · LLM router · cost · logs]
-    nasiko --> agent[CrewAI agent<br/>sre_agent/]
+    subgraph proc [agent process]
+        agent[CrewAI agent<br/>sre_agent/]
+        engine[Neo4j Relate engine<br/>Python SDK · graph in memory]
+    end
+    nasiko --> agent
     agent <-- every LLM + tool call<br/>is a checkpoint --> diagrid[Diagrid<br/>durable workflows · crash recovery<br/>agent identity · workflow history]
-    agent -- read-only Cypher --> rl[(data/orbital.rl<br/>Neo4j Relate graph)]
+    agent -- Cypher<br/>in-process call --> engine
+    engine -- loads read-only --> rl[(data/orbital.rl<br/>graph file on disk)]
 ```
 
 ---
@@ -114,7 +119,12 @@ open, so your new message lets the recovered question finish, and you get its an
 
 ## 4. See the graph
 
-The graph is one file, `data/orbital.rl`. Serve it read-only over Bolt with the
+There's no database server. The agent runs the Neo4j Relate engine **inside its own process**
+through the `relate-db` Python package, and the engine opens `data/orbital.rl` **read-only** and
+holds the graph in memory (`sre_agent/db.py`). The whole graph is that one file: you copy, commit
+and ship it with the code.
+
+To look at it yourself, serve the same file read-only over Bolt with the
 [Relate CLI](https://relatedb.ai) (`curl -sSfL https://relatedb.ai/install.sh | bash`):
 
 ```bash
