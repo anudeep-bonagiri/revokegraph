@@ -24,13 +24,10 @@ flowchart LR
         agent[CrewAI agent<br/>instructions + 8 graph tools<br/>search · blast radius · on-call · Cypher]
         engine[Neo4j Relate engine<br/>Python SDK · graph in memory]
     end
-    rl[(data/orbital.rl<br/>graph file on disk)]
     nasiko --> agent
-    nasiko ~~~ diagrid
-    agent <-- runs the agent loop<br/>checkpoints every step --> diagrid
+    proc <-- runs the agent loop<br/>checkpoints every step --> diagrid
     agent -- Cypher<br/>in-process call --> engine
-    agent ~~~ rl
-    engine -- loads read-only --> rl
+    engine -- loads read-only --> rl[(data/orbital.rl<br/>graph file on disk)]
 ```
 
 ---
