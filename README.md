@@ -26,7 +26,7 @@ flowchart LR
     end
     nasiko --> agent
     proc <-- runs the agent loop<br/>checkpoints every step --> diagrid
-    agent -- Cypher<br/>in-process call --> engine
+    agent --> engine
     engine -- loads read-only --> rl[(data/orbital.rl<br/>graph file on disk)]
 ```
 
