@@ -11,6 +11,10 @@ Endpoints
 If the Diagrid connection is missing, the server still starts and every task
 fails with the setup instructions, so they show up in Nasiko's chat panel
 instead of a crash loop.
+
+Tasks live in Nasiko's state store when the platform provides one
+(NASIKO_STATE_URL, see nasiko_state.py), otherwise in memory. With the store,
+a task cut by a restart is finished by GetTask (get_task.py).
 """
 
 import json
@@ -20,19 +24,28 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from a2a.helpers.proto_helpers import new_task_from_user_message, new_text_part
+from a2a.helpers.proto_helpers import get_text_parts, new_task_from_user_message, new_text_part
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
-from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
-from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
-from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill
+from a2a.server.tasks import TaskUpdater
+from a2a.types import (
+    AgentCapabilities,
+    AgentCard,
+    AgentExtension,
+    AgentInterface,
+    AgentProvider,
+    AgentSkill,
+    TaskState,
+)
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from . import db
+from . import db, telemetry
 from .durable import DurableAgent
+from .get_task import WORKFLOW_KEY, SreRequestHandler
+from .nasiko_state import install_shutdown_hooks, make_task_store
 
 log = logging.getLogger("sre_agent.server")
 
@@ -54,7 +67,15 @@ def load_card() -> AgentCard:
             AgentInterface(url=PUBLIC_URL, protocol_binding="JSONRPC", protocol_version="1.0"),
             AgentInterface(url=PUBLIC_URL, protocol_binding="JSONRPC", protocol_version="0.3"),
         ],
-        capabilities=AgentCapabilities(streaming=True, push_notifications=False),
+        capabilities=AgentCapabilities(
+            streaming=True,  # Nasiko recovers a reply cut by a restart only from an open stream
+            push_notifications=False,
+            # e.g. urn:nasiko:a2a:resumable-tasks:v1: GetTask finishes a task cut by a restart.
+            extensions=[
+                AgentExtension(uri=e["uri"], description=e.get("description", ""), required=e.get("required", False))
+                for e in f.get("capabilities", {}).get("extensions", [])
+            ],
+        ),
         default_input_modes=["text/plain"],
         default_output_modes=["text/plain"],
         skills=[
@@ -66,6 +87,20 @@ def load_card() -> AgentCard:
             for s in f["skills"]
         ],
     )
+
+
+def user_text(context: RequestContext) -> str:
+    """The question: the message's FIRST text part. Nasiko appends more parts
+    (the current date and time, org policy, agent knowledge), which
+    `get_user_input()` would join into the question."""
+    texts = get_text_parts(context.message.parts) if context.message else []
+    return texts[0].strip() if texts else ""
+
+
+def platform_notes(context: RequestContext) -> str:
+    """The later text parts (date, policy, ...): given to the model as context, not as the question."""
+    texts = get_text_parts(context.message.parts) if context.message else []
+    return "\n\n".join(t.strip() for t in texts[1:] if t.strip())
 
 
 class GraphAgentExecutor(AgentExecutor):
@@ -83,21 +118,34 @@ class GraphAgentExecutor(AgentExecutor):
         def say(text: str):
             return updater.new_agent_message([new_text_part(text)])
 
-        await updater.start_work(say("Searching the knowledge graph…"))
-        try:
-            if self.startup_error:
-                raise RuntimeError(self.startup_error)
-            prompt = context.get_user_input().strip()
-            if not prompt:
-                raise ValueError("Send a text message with your question.")
-            headers = context.call_context.state.get("headers", {}) if context.call_context else {}
-            # contextId == conversation, so follow-up questions keep context.
-            answer = await self.agent.ask(prompt, task.context_id, headers.get("traceparent"))
-            await updater.add_artifact([new_text_part(answer)], name="answer")
-            await updater.complete()
-        except Exception as e:
-            log.error("task %s failed: %s", task.id, e)
-            await updater.failed(say(f"Agent error: {e}"))
+        headers = context.call_context.state.get("headers", {}) if context.call_context else {}
+        traceparent = headers.get("traceparent")
+        # Recorded on the task before the workflow starts, so GetTask can find the
+        # workflow after a restart (get_task.py).
+        instance_id = self.agent.new_instance_id(task.context_id, traceparent)
+        await updater.update_status(
+            TaskState.TASK_STATE_WORKING,
+            message=say("Searching the knowledge graph…"),
+            metadata={WORKFLOW_KEY: instance_id},
+        )
+        attrs = {"session.id": task.context_id, "workflow.id": instance_id}
+        with telemetry.span("sre_agent.turn", traceparent, **attrs) as span:
+            try:
+                if self.startup_error:
+                    raise RuntimeError(self.startup_error)
+                prompt = user_text(context)
+                if not prompt:
+                    raise ValueError("Send a text message with your question.")
+                # contextId == conversation, so follow-up questions keep context.
+                answer = await self.agent.ask(
+                    prompt, task.context_id, traceparent, instance_id=instance_id, context=platform_notes(context)
+                )
+                await updater.add_artifact([new_text_part(answer)], name="answer")
+                await updater.complete()
+            except Exception as e:
+                log.error("task %s failed: %s", task.id, e)
+                span.record_exception(e)
+                await updater.failed(say(f"Agent error: {e}"))
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         # A turn is one workflow; terminating it on cancel is a riff.
@@ -175,10 +223,12 @@ def build_app() -> Starlette:
         log.error("durable runtime not started: %s", e)
 
     card = load_card()
-    handler = DefaultRequestHandler(
+    handler = SreRequestHandler(
         agent_executor=GraphAgentExecutor(agent, startup_error),
-        task_store=InMemoryTaskStore(),
+        task_store=make_task_store(),  # Nasiko's durable store, or memory when there is none
         agent_card=card,
+        agent=agent,
+        durable=startup_error is None,
     )
 
     async def healthz(_):
@@ -190,7 +240,7 @@ def build_app() -> Starlette:
         yield
         agent.shutdown()
 
-    return Starlette(
+    app = Starlette(
         routes=[
             Route("/healthz", healthz),
             *create_agent_card_routes(card),
@@ -199,12 +249,15 @@ def build_app() -> Starlette:
         ],
         lifespan=lifespan,
     )
+    install_shutdown_hooks(app)  # flush pending task writes when the server stops
+    return app
 
 
 def main() -> None:
     from .logs import setup_logging
 
     setup_logging()
+    telemetry.init_telemetry(os.environ.get("AGENT_NAME", "graph-sre-agent"))
     graph_self_check()
     uvicorn.run(NasikoCompat(build_app()), host="0.0.0.0", port=PORT, log_config=None)
 

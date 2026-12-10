@@ -31,9 +31,11 @@ RUN uv sync --frozen --no-dev \
 #  - the HOME dirs above are created at build time
 #  - no .pyc files at runtime (compiled at build time)
 #  - CrewAI telemetry/tracing off; LiteLLM uses its bundled model cost map
+# The agent's own OTel spans go to the collector named by the OTEL_* variables
+# Nasiko injects (sre_agent/telemetry.py).
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    CREWAI_DISABLE_TELEMETRY=true OTEL_SDK_DISABLED=true \
+    CREWAI_DISABLE_TELEMETRY=true \
     LITELLM_LOCAL_MODEL_COST_MAP=True \
     PORT=8000
 
