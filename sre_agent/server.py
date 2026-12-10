@@ -176,7 +176,18 @@ class NasikoCompat:
         hdrs = {k.decode().lower(): v.decode(errors="replace") for k, v in scope["headers"]}
         try:
             req = json.loads(body)
-            role = req.get("params", {}).get("message", {}).get("role", "")
+            params = req.get("params") or {}
+            msg = params.get("message") or {}
+            # Which methods arrive, for which task (ids only, never content). After a crash
+            # this shows how the platform reconnects: GetTask polls, a resend, or nothing.
+            log.info(
+                "a2a %s task=%s context=%s message=%s",
+                req.get("method"),
+                params.get("id") or params.get("taskId") or msg.get("taskId") or msg.get("task_id"),
+                params.get("contextId") or msg.get("contextId") or msg.get("context_id"),
+                msg.get("messageId") or msg.get("message_id"),
+            )
+            role = msg.get("role", "")
             if req.get("method") in _V03_TO_V10 and str(role).startswith("ROLE_"):
                 req["method"] = _V03_TO_V10[req["method"]]
                 body = json.dumps(req).encode()
