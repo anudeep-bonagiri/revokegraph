@@ -12,11 +12,14 @@ DAPR_API_TOKEN. No local sidecar or `diagrid dev run` needed.
 What we add on top of Diagrid's runner:
   - conversation history per A2A contextId (in memory; persisting it is a riff)
   - the inbound `traceparent` carried into the LLM activity (see trace.py)
+  - `collect()`: a turn's outcome looked up by workflow instance id, for the
+    A2A GetTask that finishes a task after a restart (see get_task.py)
 """
 
 import asyncio
 import logging
 import os
+from dataclasses import dataclass
 from typing import Any
 
 from diagrid.agent.crewai import (
@@ -29,7 +32,7 @@ from diagrid.agent.crewai import (
 )
 from diagrid.agent.crewai import workflow as crewai_workflow
 
-from . import llm, recovery, trace
+from . import llm, recovery, telemetry, trace
 from .agent import AGENT_NAME, EXPECTED_OUTPUT, create_agent
 
 log = logging.getLogger("sre_agent.durable")
@@ -61,7 +64,7 @@ def call_llm_with_trace(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
     session = trace.session_from_workflow_id(ctx.workflow_id)
     for _ in range(3):
         try:
-            with trace.activity_scope(tp):
+            with trace.activity_scope(tp), telemetry.llm_span(tp, llm.model_name(), **{"workflow.id": ctx.workflow_id}):
                 return crewai_workflow.call_llm_activity(ctx, input_data)
         except Exception as e:
             if recovery.DEAD_FLOW not in str(e) or not session:
@@ -94,7 +97,10 @@ def execute_tool_maybe_crash(ctx: Any, input_data: dict[str, Any]) -> dict[str, 
         log.warning("CRASH_DEMO: killing the process mid-question (workflow=%s)", ctx.workflow_id)
         logging.shutdown()
         os._exit(1)
-    return crewai_workflow.execute_tool_activity(ctx, input_data)
+    tp = trace.traceparent_from_workflow_id(ctx.workflow_id)
+    tool = input_data.get("tool_call", {}).get("name") if isinstance(input_data, dict) else None
+    with telemetry.tool_span(tp, tool, **{"workflow.id": ctx.workflow_id}):
+        return crewai_workflow.execute_tool_activity(ctx, input_data)
 
 
 class Runner(DaprWorkflowAgentRunner):
@@ -107,10 +113,23 @@ class Runner(DaprWorkflowAgentRunner):
         rt.register_activity(execute_tool_maybe_crash, name="execute_tool_activity")
 
 
+# Workflow states that end a turn; any other state means it is still going.
+FINISHED, LOST = "COMPLETED", ("FAILED", "TERMINATED")
+
+
+@dataclass(frozen=True)
+class Collected:
+    """A finished turn's outcome: the answer, or (ok=False) why there is none."""
+
+    text: str
+    ok: bool = True
+
+
 class DurableAgent:
     def __init__(self) -> None:
         self._runner: Runner | None = None
         self._histories: dict[str, list[Message]] = {}
+        self._live: set[str] = set()  # instance ids a request in this process is waiting on
 
     def start(self) -> None:
         missing = missing_env()
@@ -125,8 +144,24 @@ class DurableAgent:
         if self._runner:
             self._runner.shutdown()
 
-    async def ask(self, prompt: str, session_id: str, traceparent: str | None = None) -> str:
-        """Run one turn as a workflow and return the answer text."""
+    @staticmethod
+    def new_instance_id(session_id: str, traceparent: str | None) -> str:
+        """The workflow instance id for a new turn (carries the traceparent, see trace.py)."""
+        return trace.workflow_id(session_id, trace.valid(traceparent))
+
+    async def ask(
+        self,
+        prompt: str,
+        session_id: str,
+        traceparent: str | None = None,
+        instance_id: str | None = None,
+        context: str | None = None,
+    ) -> str:
+        """Run one turn as a workflow and return the answer text.
+
+        `instance_id` comes from new_instance_id() when the caller records it
+        first (server.py stores it on the A2A task); `context` is extra text for
+        the model that isn't part of the question (e.g. the current date)."""
         if self._runner is None:
             raise RuntimeError("Runner not started")
         r = self._runner
@@ -154,25 +189,55 @@ class DurableAgent:
         messages = [*history, Message(role=MessageRole.USER, content=prompt)]
         wf_input = AgentWorkflowInput(
             agent_config=r._get_agent_config(),
-            task_config=TaskConfig(description=prompt, expected_output=EXPECTED_OUTPUT),
+            task_config=TaskConfig(description=prompt, expected_output=EXPECTED_OUTPUT, context=context or None),
             messages=messages,
             session_id=session_id,
             iteration=0,
             max_iterations=r._max_iterations,
         )
-        instance_id = trace.workflow_id(session_id, traceparent)
+        instance_id = instance_id or trace.workflow_id(session_id, traceparent)
         if CRASH_DEMO and "#crash" in prompt:
             _started_here.add(instance_id)
         log.info("turn start workflow=%s traceparent=%s", instance_id, "yes" if traceparent else "MISSING")
-        await asyncio.to_thread(
-            client.schedule_new_workflow,
-            workflow=crewai_workflow.agent_workflow,
-            input=wf_input.to_dict(),
-            instance_id=instance_id,
-        )
-        _, answer = await self._result(instance_id)
+        self._live.add(instance_id)
+        try:
+            await asyncio.to_thread(
+                client.schedule_new_workflow,
+                workflow=crewai_workflow.agent_workflow,
+                input=wf_input.to_dict(),
+                instance_id=instance_id,
+            )
+            _, answer = await self._result(instance_id)
+        finally:
+            self._live.discard(instance_id)
         self._remember(session_id, prompt, answer)
         return answer
+
+    async def collect(self, instance_id: str, session_id: str) -> Collected | None:
+        """The outcome of a turn whose request is gone (the process that took it
+        died), or None while it is still running or a request here waits on it.
+
+        Diagrid resumes the workflow on the restarted process; this only reads
+        its state, so the platform's GetTask can be answered as often as it asks."""
+        if self._runner is None:
+            raise RuntimeError("Runner not started")
+        if instance_id in self._live:
+            return None
+        client = self._runner._workflow_client
+        assert client is not None
+        state = await asyncio.to_thread(client.get_workflow_state, instance_id, fetch_payloads=True)
+        if state is None:
+            return Collected(f"Agent error: workflow {instance_id} not found (it never started)", ok=False)
+        status = state.runtime_status.name
+        if status != FINISHED and status not in LOST:
+            return None
+        try:
+            question, answer = _outcome(instance_id, state, with_question=True)
+        except RuntimeError as e:
+            return Collected(f"Agent error: {e}", ok=False)
+        log.info("turn collected workflow=%s (finished after a restart)", instance_id)
+        self._remember(session_id, question or "", answer)
+        return Collected(answer)
 
     async def _result(self, instance_id: str, with_question: bool = False) -> tuple[str | None, str]:
         """Wait for a workflow to finish; return (its question, its answer)."""
@@ -182,21 +247,7 @@ class DurableAgent:
         )
         if state is None:
             raise TimeoutError(f"workflow {instance_id} did not finish in {TURN_TIMEOUT_SECONDS}s")
-        status = state.runtime_status.name
-        if status != "COMPLETED":
-            detail = state.failure_details.message if state.failure_details else status
-            raise RuntimeError(f"workflow {instance_id} {status}: {detail}")
-        out = AgentWorkflowOutput.from_dict(_json_loads(state.serialized_output))
-        if out.status != "completed" or not out.final_response:
-            raise RuntimeError(out.error or f"agent finished with status {out.status}")
-        log.info("turn done workflow=%s iterations=%s", instance_id, out.iterations)
-        question = None
-        if with_question:
-            try:
-                question = _json_loads(state.serialized_input)["task_config"]["description"]
-            except (KeyError, TypeError, ValueError):
-                pass
-        return question, out.final_response
+        return _outcome(instance_id, state, with_question)
 
     def _remember(self, session_id: str, prompt: str, answer: str) -> None:
         self._histories[session_id] = [
@@ -204,6 +255,25 @@ class DurableAgent:
             Message(role=MessageRole.USER, content=prompt),
             Message(role=MessageRole.ASSISTANT, content=answer),
         ][-HISTORY_TURNS * 2 :]
+
+
+def _outcome(instance_id: str, state: Any, with_question: bool = False) -> tuple[str | None, str]:
+    """(question, answer) of a finished workflow; RuntimeError if it has no answer."""
+    status = state.runtime_status.name
+    if status != FINISHED:
+        detail = state.failure_details.message if state.failure_details else status
+        raise RuntimeError(f"workflow {instance_id} {status}: {detail}")
+    out = AgentWorkflowOutput.from_dict(_json_loads(state.serialized_output))
+    if out.status != "completed" or not out.final_response:
+        raise RuntimeError(out.error or f"agent finished with status {out.status}")
+    log.info("turn done workflow=%s iterations=%s", instance_id, out.iterations)
+    question = None
+    if with_question:
+        try:
+            question = _json_loads(state.serialized_input)["task_config"]["description"]
+        except (KeyError, TypeError, ValueError):
+            pass
+    return question, out.final_response
 
 
 def _json_loads(s: str | None) -> dict[str, Any]:

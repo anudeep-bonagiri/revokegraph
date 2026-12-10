@@ -112,10 +112,15 @@ for those tokens again.
 
 **See it happen.** Add the agent secret `CRASH_DEMO=1` and restart the agent. Then ask a question
 containing `#crash`, e.g. *"#crash Who is on call for the team that owns checkout-api?"*. The agent
-kills itself during its first tool call, like an out-of-memory crash, and the chat errors out.
-Nasiko restarts the container, and in the Diagrid Console the workflow carries on from its checkpoint.
-Then send **"continue"** in the same chat. Nasiko's router only serves LLM calls while a request is
-open, so your new message lets the recovered question finish, and you get its answer back.
+kills itself during its first tool call, like an out-of-memory crash. Nasiko restarts the container,
+the workflow carries on from its checkpoint (watch it in the Diagrid Console), and the answer shows up
+in the same chat turn: no need to ask again. This needs a Nasiko release with durable-agent stream
+recovery. The agent keeps its A2A tasks in Nasiko's state store and declares the
+`urn:nasiko:a2a:resumable-tasks:v1` extension in its card, so when the reply stream is cut, Nasiko
+keeps the turn open and asks the restarted agent for the task (A2A `GetTask`) until the workflow has
+finished (`sre_agent/get_task.py`).
+If you closed the chat before it finished, send **"continue"** in the same conversation: the resumed
+question waits for a new message there and returns its answer (`sre_agent/recovery.py`).
 (Stop and Restart in the console don't show this: they let the question in progress finish first.)
 
 ## 4. See the graph
@@ -184,6 +189,8 @@ uv run ask "Who is on call for the team that owns checkout-api?"    # one durabl
 | `sre_agent/tools.py` | The 8 graph tools. Each one is a Cypher query in a `@tool` function. **Start riffing here.** |
 | `sre_agent/durable.py` | Runs each question as a Diagrid workflow (Diagrid's `DaprWorkflowAgentRunner`) |
 | `sre_agent/server.py` | The A2A server Nasiko talks to |
+| `sre_agent/get_task.py` | A2A `GetTask` that finishes a task cut by a restart, from its workflow |
+| `sre_agent/nasiko_state.py` | Nasiko's durable A2A task store (vendored; in memory when `NASIKO_STATE_URL` is unset) |
 | `data/seed/entities.json`, `data/docs/**.md` | The source data. Rebuild the graph with `uv run graph-build` |
 | `AgentCard.json` | The agent's name, description, skills and **version** (bump it for each deploy) |
 
@@ -220,10 +227,12 @@ tools resolve names as well as ids and never come back empty.
 
 - **Conversation history is in memory** (per A2A conversation, text only), so a restart forgets it.
   Storing it in Diagrid state is a good riff.
-- **After a crash on Nasiko, the answer needs a nudge.** The resumed question waits (up to 15 minutes,
-  `RECOVERY_WAIT_SECONDS`) for your next message in the same chat, because Nasiko's router only serves
-  LLM calls for a request that's still open. Locally (no router) it finishes on its own. Recovery state
-  is in memory, which is fine for one replica.
+- **Same-turn crash recovery needs a recent Nasiko** (one with durable-agent stream recovery) and a
+  crash that the restarted agent finishes within Nasiko's recovery window (a few minutes). On an older
+  Nasiko, or if the chat was closed, the resumed question waits (up to 15 minutes,
+  `RECOVERY_WAIT_SECONDS`) for your next message in the same chat ("continue"), because Nasiko's router
+  only serves LLM calls for a flow that's still open. Locally (no router) it finishes on its own. That
+  fallback's state is in memory, which is fine for one replica.
 - **CrewAI runs as one agent here, not a Crew.** Diagrid's durable runner wraps a single `Agent`.
   Multi-agent ideas work best as several durable agents talking over A2A, with Nasiko routing between
   them.
@@ -246,6 +255,7 @@ uv run tools-demo         # call every graph tool directly: no LLM, no key, no D
 uv run graph-query "MATCH (s:Service)-[:OWNED_BY]->(t:Team) RETURN t.name, collect(s.name)"
 uv run graph-build        # rebuild data/orbital.rl from data/seed + data/docs
 uv run bench              # five questions, graded; MODEL=... / REASONING_EFFORT=... to compare
+uv run pytest -q          # unit tests: no Diagrid, no model, no network
 docker compose up         # the image on :8000, with .env
 ```
 

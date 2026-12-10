@@ -8,11 +8,18 @@
     "organization": "Hackathon Starter",
     "url": "https://github.com/"
   },
-  "version": "0.2.6",
+  "version": "0.3.0",
   "capabilities": {
     "streaming": true,
     "pushNotifications": false,
-    "stateTransitionHistory": false
+    "stateTransitionHistory": false,
+    "extensions": [
+      {
+        "uri": "urn:nasiko:a2a:resumable-tasks:v1",
+        "description": "Finishes a task interrupted by a restart when asked with GetTask",
+        "required": false
+      }
+    ]
   },
   "securitySchemes": {},
   "security": [],
