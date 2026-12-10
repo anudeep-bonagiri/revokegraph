@@ -129,7 +129,7 @@ class GraphAgentExecutor(AgentExecutor):
             metadata={WORKFLOW_KEY: instance_id},
         )
         attrs = {"session.id": task.context_id, "workflow.id": instance_id}
-        with telemetry.span("sre_agent.turn", traceparent, **attrs) as span:
+        with telemetry.turn_span(traceparent, os.environ.get("AGENT_NAME", "graph-sre-agent"), **attrs) as span:
             try:
                 if self.startup_error:
                     raise RuntimeError(self.startup_error)

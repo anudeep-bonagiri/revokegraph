@@ -64,7 +64,7 @@ def call_llm_with_trace(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
     session = trace.session_from_workflow_id(ctx.workflow_id)
     for _ in range(3):
         try:
-            with trace.activity_scope(tp), telemetry.span("sre_agent.llm", tp, **{"workflow.id": ctx.workflow_id}):
+            with trace.activity_scope(tp), telemetry.llm_span(tp, llm.model_name(), **{"workflow.id": ctx.workflow_id}):
                 return crewai_workflow.call_llm_activity(ctx, input_data)
         except Exception as e:
             if recovery.DEAD_FLOW not in str(e) or not session:
@@ -99,7 +99,7 @@ def execute_tool_maybe_crash(ctx: Any, input_data: dict[str, Any]) -> dict[str, 
         os._exit(1)
     tp = trace.traceparent_from_workflow_id(ctx.workflow_id)
     tool = input_data.get("tool_call", {}).get("name") if isinstance(input_data, dict) else None
-    with telemetry.span("sre_agent.tool", tp, **{"workflow.id": ctx.workflow_id, "tool.name": tool}):
+    with telemetry.tool_span(tp, tool, **{"workflow.id": ctx.workflow_id}):
         return crewai_workflow.execute_tool_activity(ctx, input_data)
 
 

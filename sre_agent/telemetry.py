@@ -80,3 +80,35 @@ def span(name: str, traceparent: str | None, **attributes: Any) -> Iterator[Any]
             if v is not None:
                 s.set_attribute(k, v)
         yield s
+
+
+# Nasiko's node collector keeps an agent's span only when it carries a standard
+# OpenTelemetry signal the platform reads (an error, a GenAI operation, or a network call)
+# and drops the rest as framework plumbing. So every span this agent opens names its GenAI
+# operation (OpenTelemetry GenAI semantic conventions). Token counts are left to the LLM
+# router's own spans, which is where Nasiko bills usage from.
+@contextmanager
+def turn_span(traceparent: str | None, agent_name: str, **attributes: Any) -> Iterator[Any]:
+    """The whole A2A turn: `invoke_agent`."""
+    with span("sre_agent.turn", traceparent, **{
+        "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agent_name, **attributes,
+    }) as s:
+        yield s
+
+
+@contextmanager
+def llm_span(traceparent: str | None, model: str, **attributes: Any) -> Iterator[Any]:
+    """One model call made by the workflow: `chat`."""
+    with span("sre_agent.llm", traceparent, **{
+        "gen_ai.operation.name": "chat", "gen_ai.request.model": model, **attributes,
+    }) as s:
+        yield s
+
+
+@contextmanager
+def tool_span(traceparent: str | None, tool: str | None, **attributes: Any) -> Iterator[Any]:
+    """One tool call made by the workflow: `execute_tool`."""
+    with span("sre_agent.tool", traceparent, **{
+        "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": tool, **attributes,
+    }) as s:
+        yield s
