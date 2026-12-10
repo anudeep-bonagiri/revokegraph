@@ -315,6 +315,19 @@ extension, tasks in Nasiko's agent-state store (`nasiko_state.py`, `NASIKO_STATE
 cluster with the new release. An agent that doesn't declare the extension gets the old behaviour,
 which is why simply removing the "continue" fallback can't work.
 
+**v0.4.0 on Free (main + PR #6 + request logging, 2026-12-10 03:41 UTC): the fallback works, same-turn
+recovery isn't live yet.**
+- At startup: `nasiko_state: task state is kept in the platform state API`, so **Free does inject
+  `NASIKO_STATE_URL`** and tasks are stored by the platform.
+- A normal question answered in 7 s (2 iterations).
+- `#crash If redis-sessions goes down…` from the CLI at 03:41:17 → `Peer disconnected` at 03:41:21.
+  The platform didn't hold the stream open. The new container started at 03:41:46, resumed the
+  workflow, and at 03:41:48 the router refused it as a dead flow, so the activity waited. Nasiko
+  sent **no `GetTask`** in the next 3 minutes. Nasiko's release is still not on Free.
+- "continue" with `--session-id` at 03:45:03 → `turn attach` → `resuming … under a new live flow` →
+  `turn done iterations=2` at 03:45:10. It returned the correct blast-radius answer, including the
+  INC-103 history, and nothing was redone.
+
 **Request logging.** Every JSON-RPC request is logged with its method and ids, never content:
 `a2a <method> task=… context=… message=…`. After a `#crash`, the logs show whether Nasiko polls
 `GetTask` for the task.
@@ -354,5 +367,5 @@ synced from a private repo, so new fixes show up there late.
 - [x] Without the fallback, Free (2026-12-09) still refused resumed flows from the CLI and Try it (item 16).
 - [ ] Same-turn crash recovery (PR #6) on **Free**, once Nasiko's release is in production: `#crash`
       in Try it, type nothing, expect the answer in the same turn and `a2a GetTask` lines in the logs.
-      Also check that Free injects `NASIKO_STATE_URL`; without it, tasks stay in memory and a restart
-      loses them.
+      (Free does inject `NASIKO_STATE_URL`: confirmed with v0.4.0, item 16.)
+- [x] v0.4.0 on Free: a crash, then "continue", recovers the answer (item 16).
