@@ -65,7 +65,7 @@ with a small stand-in for Diagrid's replay.
 
 | Question | Where |
 |---|---|
-| Was it interrupted in the middle of a side effect, and did anything happen twice? | The table above, the video from 1:00, [The recovery test](#the-recovery-test) |
+| Was it interrupted in the middle of a side effect, and did anything happen twice? | The table above, the video from 1:36 (the kill is at 1:53), [The recovery test](#the-recovery-test) |
 | Who is it for and what does failure cost? | [The problem](#the-problem) |
 | Does graph state persist across the interruption? | [The graph](#the-graph), and the graph section of the `status` report |
 | Does it pause for a person and resume the same run? | Phase 2 in [One run](#one-run-start-to-finish), run 6 above |
