@@ -328,6 +328,30 @@ recovery isn't live yet.**
   `turn done iterations=2` at 03:45:10. It returned the correct blast-radius answer, including the
   INC-103 history, and nothing was redone.
 
+**Nasiko's release reached Free on 2026-12-10, but the old agent didn't benefit.** Test at 23:29 UTC (v0.4.0,
+Try it): the router still refused the resumed call as a dead flow, the chat sent **no `GetTask`** (not
+even on Refresh status), and "continue" at 23:36:08 recovered the answer at 23:36:16. That agent had been
+created long before the release. Later the same night it was gone from the account, and `nasiko
+upload` created a **new** agent with the same name and no secrets.
+
+**Same-turn recovery verified on Free (v0.4.1 = main + PR #6, new agent, 2026-12-11 04:28 UTC).**
+`#crash` "Orders are stuck in 'preparing' again…" in Try it: the process died during its first tool
+call, a new container started at 04:28:01 and re-ran `search_knowledge`, the resumed LLM calls were
+**accepted** (no `live flow` 403 in the logs), and at 04:28:14 `turn collected … (finished after a
+restart)` / `turn done iterations=3`. That line only appears when Nasiko polls `GetTask` and the
+workflow has finished. The answer appeared in the same chat turn, and nothing had to be typed. The
+user couldn't tell from the chat that it had crashed. Workflow:
+`sre-53c88821_5e7d_40b0_8bcd_646c121537ec-t4d5677d0e5067addb8c0cd1da88f195bs9003fd8cfa753dcef01-6bfb5a98`.
+Our best guess at why the old agent didn't recover: the platform keeps the flow open only for agents
+it has registered as resumable, and the old one predated the release. If an agent doesn't recover in
+the same turn, a fresh agent (or asking Nasiko to re-register it) is worth trying.
+
+**Gotcha: CLI by name after an agent is recreated.** With the old `graph-sre-agent` gone and a new one
+of the same name, `nasiko stop graph-sre-agent` / `start` returned **403 "you don't have permission
+to do this"** (`/api/containers/graph-sre-agent/stop`). By id (`nasiko stop <agent-id>`, from
+`nasiko agents ls`) it worked. Secrets added after a start only apply after a restart, so this is
+easy to mistake for missing secrets.
+
 **Request logging.** Every JSON-RPC request is logged with its method and ids, never content:
 `a2a <method> task=… context=… message=…`. After a `#crash`, the logs show whether Nasiko polls
 `GetTask` for the task.
@@ -365,7 +389,7 @@ synced from a private repo, so new fixes show up there late.
       resumed question can't finish on the router.
 - [x] Crash + "continue" in the web UI's Try it (item 15).
 - [x] Without the fallback, Free (2026-12-09) still refused resumed flows from the CLI and Try it (item 16).
-- [ ] Same-turn crash recovery (PR #6) on **Free**, once Nasiko's release is in production: `#crash`
-      in Try it, type nothing, expect the answer in the same turn and `a2a GetTask` lines in the logs.
+- [x] Same-turn crash recovery (PR #6) on **Free** (v0.4.1, new agent, 2026-12-11): `#crash` in Try it,
+      nothing typed, answer in the same turn, `turn collected` in the logs (item 16).
       (Free does inject `NASIKO_STATE_URL`: confirmed with v0.4.0, item 16.)
 - [x] v0.4.0 on Free: a crash, then "continue", recovers the answer (item 16).

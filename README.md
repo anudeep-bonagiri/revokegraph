@@ -304,6 +304,7 @@ diagrid agent get graph-sre-agent --project default -o json   # token: .status.a
 | A question hangs, or runs in the wrong place | Another process with the same `DAPR_APP_ID` (an old deploy, a local run) took the workflow. Stop it |
 | Every graph tool returns *internal error* | The graph file isn't readable. The Dockerfile runs `chmod -R a+rX /app`; keep it |
 | Crash loop with empty logs | Usually something writing to disk at startup. Nasiko containers have a read-only root and no `/tmp`; only `/dev/shm` (memory, lost on restart) is writable. See BUILD_NOTES item 8 |
+| CLI `stop`/`start` says *you don't have permission* | The agent was deleted and recreated under the same name. Use its id from `nasiko agents ls` (`nasiko stop <id>`), or the console's buttons |
 | A fix doesn't seem to take after a redeploy | The previous container may still be answering. Wait a minute and compare `Started server process` in the logs with your chat time |
 
 [BUILD_NOTES.md](BUILD_NOTES.md) records everything we ran into while building this, and why the
