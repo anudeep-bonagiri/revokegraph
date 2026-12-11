@@ -53,6 +53,27 @@ SETUP_HINT = (
 )
 
 
+# ---------------------------------------------------------------- recovery log
+# Every turn this process starts is recorded. When an activity runs for a turn
+# that began elsewhere (a process that crashed or was replaced), the workflow
+# was resumed from its last checkpoint: say so once per turn, at WARNING with a
+# "RECOVERY:" prefix, so it's easy to find (`nasiko logs <agent-id> -n 1000 | grep RECOVERY`).
+# Logs only: the answer the user sees is unchanged.
+_begun_here: set[str] = set()  # workflow ids whose turn began in this process
+_resumed: set[str] = set()  # workflow ids this process resumed (logged once)
+
+
+def _note_resumed(instance_id: str, step: str) -> None:
+    if instance_id in _begun_here or instance_id in _resumed:
+        return
+    _resumed.add(instance_id)
+    log.warning(
+        "RECOVERY: resuming workflow=%s at %s; its turn started in a process that is gone "
+        "(crash or restart). Steps that finished before are not redone.",
+        instance_id, step,
+    )
+
+
 def call_llm_with_trace(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
     """Diagrid's LLM activity, run with the turn's traceparent in scope.
 
@@ -60,6 +81,7 @@ def call_llm_with_trace(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
     process crashed and the original request is gone), wait for a new request
     in the same conversation and retry under its live flow (see recovery.py).
     """
+    _note_resumed(ctx.workflow_id, "call_llm_activity")
     tp = trace.traceparent_from_workflow_id(ctx.workflow_id)
     session = trace.session_from_workflow_id(ctx.workflow_id)
     for _ in range(3):
@@ -70,13 +92,13 @@ def call_llm_with_trace(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
             if recovery.DEAD_FLOW not in str(e) or not session:
                 raise
             log.warning(
-                "flow for workflow=%s has ended; waiting up to %ss for a new message in this conversation",
+                "RECOVERY: flow for workflow=%s has ended; waiting up to %ss for a new message in this conversation",
                 ctx.workflow_id, int(recovery.RECOVERY_WAIT_SECONDS),
             )
             new = recovery.wait_for_live_traceparent(session, ctx.workflow_id, tp)
             if not new:
                 raise
-            log.info("resuming workflow=%s under a new live flow", ctx.workflow_id)
+            log.warning("RECOVERY: resuming workflow=%s under a new live flow", ctx.workflow_id)
             tp = new
     raise RuntimeError(f"workflow {ctx.workflow_id}: no live flow after 3 attempts")
 
@@ -93,6 +115,7 @@ _started_here: set[str] = set()  # workflow ids whose turn began in this process
 
 
 def execute_tool_maybe_crash(ctx: Any, input_data: dict[str, Any]) -> dict[str, Any]:
+    _note_resumed(ctx.workflow_id, "execute_tool_activity")
     if CRASH_DEMO and ctx.workflow_id in _started_here:
         log.warning("CRASH_DEMO: killing the process mid-question (workflow=%s)", ctx.workflow_id)
         logging.shutdown()
@@ -175,7 +198,7 @@ class DurableAgent:
         # waiting for a live flow: this request provides it. Return that answer.
         orphan = recovery.waiting_workflow(skey)
         if orphan:
-            log.info("turn attach workflow=%s (recovering an interrupted question)", orphan)
+            log.warning("RECOVERY: turn attach workflow=%s (\"continue\" picked up an interrupted question)", orphan)
             question, answer = await self._result(orphan, with_question=True)
             self._remember(session_id, question or prompt, answer)
             return (
@@ -198,6 +221,7 @@ class DurableAgent:
         instance_id = instance_id or trace.workflow_id(session_id, traceparent)
         if CRASH_DEMO and "#crash" in prompt:
             _started_here.add(instance_id)
+        _begun_here.add(instance_id)
         log.info("turn start workflow=%s traceparent=%s", instance_id, "yes" if traceparent else "MISSING")
         self._live.add(instance_id)
         try:
@@ -235,7 +259,7 @@ class DurableAgent:
             question, answer = _outcome(instance_id, state, with_question=True)
         except RuntimeError as e:
             return Collected(f"Agent error: {e}", ok=False)
-        log.info("turn collected workflow=%s (finished after a restart)", instance_id)
+        log.warning("RECOVERY: turn collected workflow=%s (finished after a restart; answer handed back via GetTask)", instance_id)
         self._remember(session_id, question or "", answer)
         return Collected(answer)
 

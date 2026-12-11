@@ -123,6 +123,12 @@ If you closed the chat before it finished, send **"continue"** in the same conve
 question waits for a new message there and returns its answer (`sre_agent/recovery.py`).
 (Stop and Restart in the console don't show this: they let the question in progress finish first.)
 
+**Spotting a recovery.** The chat looks normal, just slower. Look for `RECOVERY:` in the agent's logs
+(`nasiko logs <agent-id> -n 1000 | grep RECOVERY`, or the agent's Logs tab):
+`RECOVERY: resuming workflow=… at execute_tool_activity` when the restarted container picks the
+question up, then `RECOVERY: turn collected …` when Nasiko fetches the answer. In the Diagrid Console the
+run stays green; the interrupted step just takes much longer than usual (it includes the restart).
+
 ## 4. See the graph
 
 There's no database server. The agent runs the Neo4j Relate engine **inside its own process**
