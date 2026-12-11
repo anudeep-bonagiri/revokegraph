@@ -23,6 +23,7 @@ from typing import Any, Literal, Optional
 
 from crewai.tools import tool
 
+from . import access
 from .db import assert_read_only, read
 
 log = logging.getLogger("sre_agent.tools")
@@ -273,7 +274,27 @@ def blast_radius(service: str, max_hops: int = 3) -> str:
     )
 
 
+@tool
+def exposure_map(person: str) -> str:
+    """Everything one person could reach if their account is compromised.
+
+    Returns their own credentials, and every shared production key readable through
+    their roles (including roles those roles include). For each key: what it unlocks
+    and how sensitive that is, the services that use it with tier, owning team,
+    current on-call person and how many other services depend on them, plus two
+    scores: `damage` (how bad abuse would be) and `outage_risk` (how risky rotating is).
+
+    Args:
+        person: a person id such as "p-bram", or their name.
+    """
+    hit = access.find_person(person)
+    if not hit:
+        return _json({"error": f"no person matching {person!r}; try find_entities"})
+    return _json(access.exposure(hit["id"]))
+
+
 GRAPH_TOOLS = [
+    exposure_map,
     blast_radius,
     who_is_on_call,
     describe_graph,

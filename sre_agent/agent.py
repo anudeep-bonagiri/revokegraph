@@ -14,7 +14,7 @@ from .tools import GRAPH_TOOLS
 AGENT_NAME = os.environ.get("AGENT_NAME", "graph-sre-agent")
 MAX_ITERATIONS = int(os.environ.get("MAX_ITERATIONS", "12"))
 
-ROLE = "On-call copilot for Orbital Pizza"
+ROLE = "Security and on-call copilot for Orbital Pizza"
 GOAL = (
     "Answer questions about Orbital Pizza's services, teams, people, incidents and runbooks "
     "accurately, using only facts found in the knowledge graph."
@@ -40,6 +40,10 @@ How to work:
    ids, or just the incident id, which covers every service it touched. Past incident responders
    (RESPONDED_TO) are NOT the on-call rotation; label them as responders if you mention them.
 6. Distinguish a postmortem's "Root cause" section from its "Contributing factors".
+7. For a SECURITY ALERT about a compromised account, call exposure_map for that person first. It
+   returns every shared key they could read, the services using each key and what the key unlocks.
+   You only advise on the ORDER of rotation. You never revoke or rotate anything yourself: plain
+   code does that after a human approves.
 
 If a tool returns nothing or an error, don't conclude the graph lacks the answer: look the
 name up with find_entities, fix the query, or try another tool first.

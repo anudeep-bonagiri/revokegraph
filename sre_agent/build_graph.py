@@ -70,7 +70,13 @@ def parse_doc(file: Path) -> dict:
 def main() -> None:
     seed = json.loads(SEED.read_text())
     docs = [parse_doc(p) for p in sorted(DOCS.rglob("*.md"))]
-    shutil.rmtree(OUT, ignore_errors=True)
+    # The graph is one file (plus sidecar files), not a directory: remove it so a
+    # rebuild starts empty instead of appending to the old graph.
+    if OUT.is_dir():
+        shutil.rmtree(OUT, ignore_errors=True)
+    else:
+        for old in OUT.parent.glob(OUT.name + "*"):
+            old.unlink()
     db = relate.Database(str(OUT))
     q = db.execute
 
@@ -105,6 +111,40 @@ def main() -> None:
          CALL (i, r) { UNWIND r.responders AS pr MATCH (p:Person {id: pr[0]}) CREATE (p)-[:RESPONDED_TO {role: pr[1]}]->(i) }
          CALL (i, r) { UNWIND r.runbooks AS rid MATCH (rb:Runbook {id: rid}) CREATE (i)-[:USED_RUNBOOK]->(rb) }""",
       {"rows": seed["incidents"]})
+
+    # --- access graph (RevokeGraph): who can reach which credential
+    #   (:Person)-[:HAS_ROLE]->(:Role)-[:INCLUDES*]->(:Role)-[:CAN_READ]->(:SharedKey)
+    #   (:Service)-[:USES_KEY]->(:SharedKey)-[:UNLOCKS]->(:DataAsset)
+    #   (:Credential)-[:BELONGS_TO]->(:Person)-[:REPORTS_TO]->(:Person)
+    acc = seed.get("access", {})
+    q("UNWIND $rows AS r CREATE (:Entity:Role {id: r.id, name: r.name, description: r.description})",
+      {"rows": acc.get("roles", [])})
+    q("""UNWIND $rows AS r
+         MATCH (a:Role {id: r[0]}), (b:Role {id: r[1]})
+         CREATE (a)-[:INCLUDES]->(b)""",
+      {"rows": acc.get("roleIncludes", [])})
+    q("""UNWIND $rows AS r
+         MATCH (p:Person {id: r[0]}), (ro:Role {id: r[1]})
+         CREATE (p)-[:HAS_ROLE]->(ro)""",
+      {"rows": acc.get("roleMembers", [])})
+    q("""UNWIND $rows AS r
+         MATCH (a:Person {id: r[0]}), (b:Person {id: r[1]})
+         CREATE (a)-[:REPORTS_TO]->(b)""",
+      {"rows": acc.get("reportsTo", [])})
+    q("""UNWIND $rows AS r
+         MATCH (p:Person {id: r.owner})
+         CREATE (:Entity:Credential {id: r.id, name: r.name, kind: r.kind})-[:BELONGS_TO]->(p)""",
+      {"rows": acc.get("personalCredentials", [])})
+    q("""UNWIND $rows AS r
+         CREATE (:Entity:DataAsset {id: r.id, name: r.name, description: r.description, sensitivity: r.sensitivity})""",
+      {"rows": acc.get("dataAssets", [])})
+    q("""UNWIND $rows AS r
+         CREATE (k:Entity:SharedKey {id: r.id, name: r.name, description: r.description})
+         WITH k, r
+         CALL (k, r) { UNWIND r.grantedTo AS rid MATCH (ro:Role {id: rid}) CREATE (ro)-[:CAN_READ]->(k) }
+         CALL (k, r) { UNWIND r.usedBy AS sid MATCH (s:Service {id: sid}) CREATE (s)-[:USES_KEY]->(k) }
+         CALL (k, r) { UNWIND r.unlocks AS aid MATCH (a:DataAsset {id: aid}) CREATE (k)-[:UNLOCKS]->(a) }""",
+      {"rows": acc.get("sharedKeys", [])})
 
     # --- lexical graph
     chunks = [{"doc": d, "seq": i, **ch} for d in docs for i, ch in enumerate(d["chunks"])]

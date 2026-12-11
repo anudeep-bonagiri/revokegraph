@@ -32,7 +32,7 @@ from diagrid.agent.crewai import (
 )
 from diagrid.agent.crewai import workflow as crewai_workflow
 
-from . import llm, recovery, telemetry, trace
+from . import llm, recovery, revoke, telemetry, trace
 from .agent import AGENT_NAME, EXPECTED_OUTPUT, create_agent
 
 log = logging.getLogger("sre_agent.durable")
@@ -134,6 +134,8 @@ class Runner(DaprWorkflowAgentRunner):
         rt.register_workflow(crewai_workflow.agent_workflow, name=self.workflow_name)
         rt.register_activity(call_llm_with_trace, name="call_llm_activity")
         rt.register_activity(execute_tool_maybe_crash, name="execute_tool_activity")
+        # RevokeGraph: the incident workflow and its plain-code activities (revoke.py).
+        revoke.register(rt)
 
 
 # Workflow states that end a turn; any other state means it is still going.

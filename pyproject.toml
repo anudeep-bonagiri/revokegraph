@@ -28,6 +28,8 @@ graph-build = "sre_agent.build_graph:main"
 graph-query = "sre_agent.query:main"
 bench = "sre_agent.bench:main"
 tools-demo = "sre_agent.tools_demo:main"
+world = "sre_agent.world:main"
+compare = "sre_agent.compare:main"
 
 [build-system]
 requires = ["hatchling"]

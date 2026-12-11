@@ -42,7 +42,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from . import db, telemetry
+from . import db, memory, revoke, telemetry
 from .durable import DurableAgent
 from .get_task import WORKFLOW_KEY, SreRequestHandler
 from .nasiko_state import install_shutdown_hooks, make_task_store
@@ -123,10 +123,22 @@ class GraphAgentExecutor(AgentExecutor):
         # Recorded on the task before the workflow starts, so GetTask can find the
         # workflow after a restart (get_task.py).
         instance_id = self.agent.new_instance_id(task.context_id, traceparent)
+        # RevokeGraph commands (alert / approve / deny / status / reset) drive the incident
+        # workflow; anything else is a question for the agent. A decision or a status check
+        # belongs to the incident's workflow, so GetTask finishes it from there after a kill.
+        texts = get_text_parts(context.message.parts) if context.message else []
+        log.info("a2a text parts: %s", [(len(t), t[:48].replace("\n", " / ")) for t in texts])
+        cmd = None if self.startup_error else revoke.parse_message(texts)
+        task_workflow = instance_id
+        if cmd and cmd[0] in ("approve", "deny", "status"):
+            try:
+                task_workflow = await revoke.open_run() or instance_id
+            except Exception as e:
+                log.warning("could not read the open incident: %s", e)
         await updater.update_status(
             TaskState.TASK_STATE_WORKING,
-            message=say("Searching the knowledge graph…"),
-            metadata={WORKFLOW_KEY: instance_id},
+            message=say(revoke.WORKING[cmd[0]] if cmd else "Searching the knowledge graph…"),
+            metadata={WORKFLOW_KEY: task_workflow},
         )
         attrs = {"session.id": task.context_id, "workflow.id": instance_id}
         with telemetry.turn_span(traceparent, os.environ.get("AGENT_NAME", "graph-sre-agent"), **attrs) as span:
@@ -137,9 +149,12 @@ class GraphAgentExecutor(AgentExecutor):
                 if not prompt:
                     raise ValueError("Send a text message with your question.")
                 # contextId == conversation, so follow-up questions keep context.
-                answer = await self.agent.ask(
-                    prompt, task.context_id, traceparent, instance_id=instance_id, context=platform_notes(context)
-                )
+                if cmd:
+                    answer = await revoke.handle(self.agent, cmd, task.context_id, traceparent, instance_id)
+                else:
+                    answer = await self.agent.ask(
+                        prompt, task.context_id, traceparent, instance_id=instance_id, context=platform_notes(context)
+                    )
                 await updater.add_artifact([new_text_part(answer)], name="answer")
                 await updater.complete()
             except Exception as e:
@@ -232,6 +247,13 @@ def build_app() -> Starlette:
     except Exception as e:
         startup_error = str(e)
         log.error("durable runtime not started: %s", e)
+
+    if startup_error is None:
+        try:
+            n = memory.sync()
+            log.info("[graph] incident memory rebuilt from the key service's record: %s edges", n)
+        except Exception as e:
+            log.warning("[graph] incident memory not rebuilt: %s", e)
 
     card = load_card()
     handler = SreRequestHandler(

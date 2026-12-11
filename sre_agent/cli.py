@@ -11,6 +11,7 @@ import os
 import sys
 import uuid
 
+from . import revoke
 from .durable import DurableAgent
 from .logs import setup_logging
 
@@ -27,7 +28,12 @@ def main() -> None:
         sys.exit(f"\n✖ {e}")
     try:
         print(f"\n> {prompt}\n")
-        print(asyncio.run(agent.ask(prompt, f"cli-{uuid.uuid4().hex[:8]}")))
+        session = f"cli-{uuid.uuid4().hex[:8]}"
+        cmd = revoke.parse_message([prompt])  # alert / approve / deny / status / reset drive the incident workflow
+        if cmd:
+            print(asyncio.run(revoke.handle(agent, cmd, session, None, agent.new_instance_id(session, None))))
+        else:
+            print(asyncio.run(agent.ask(prompt, session)))
     finally:
         agent.shutdown()
 

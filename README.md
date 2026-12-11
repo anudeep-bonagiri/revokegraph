@@ -1,319 +1,172 @@
-# 🍕 Graph Agent Hackathon Starter
+# RevokeGraph
 
-A **[CrewAI](https://crewai.com)** agent that answers on-call questions from a **[Neo4j Relate](https://relatedb.ai)**
-knowledge graph (GraphRAG over one read-only `.rl` file). It runs as a crash-proof durable workflow on
-**[Diagrid](https://www.diagrid.io)** and is deployed and governed on **[Nasiko](https://www.nasiko.com)**. You drive it
-from the Nasiko and Diagrid web consoles.
+For the security engineer on call: when someone is phished, every shared key they could read has
+to be replaced in every service that holds it, in the right order. That is the part that does not
+get done. GitGuardian retested the leaked secrets it had confirmed valid in 2022 and found more
+than 64% still valid in January 2026
+([State of Secrets Sprawl 2026](https://blog.gitguardian.com/the-state-of-secrets-sprawl-2026/)).
 
-It works out of the box on a fictional company, **Orbital Pizza**: 15 microservices, 5 teams,
-10 engineers, 8 incidents, 6 runbooks, and the postmortems that tie them together. Ask it:
+RevokeGraph does that part. It walks a permission graph to find every shared key the person could
+reach, asks their manager to approve, and replaces each key one service at a time. It runs as one
+durable workflow, so killing the agent in the middle cannot leave a second live key behind or
+retire a key that a service still uses.
 
-> *"Orders are stuck in 'preparing' again. What happened last time, which runbooks apply, and who's on call?"*
->
-> *"If redis-sessions goes down, what breaks, and has that happened before?"*
+The same kill, handled three ways (`uv run compare`, offline, takes two seconds):
 
-Good answers need **both** the text (postmortems say *why*) and the graph (ownership, dependencies
-and on-call are never fully written down). That's GraphRAG.
+| Responder | After the kill it | Result |
+|---|---|---|
+| Careless A | starts the rotation again from the top | Two live keys, one of them tracked by nobody |
+| Careless B | trusts its last note and retires the old key | `checkout-api` and `payments-gateway` go down |
+| RevokeGraph | sends the one interrupted step again, and the key service applies it once | One live key, every service moved, old key retired |
 
-```mermaid
-%%{init: {"flowchart": {"diagramPadding": 160, "wrappingWidth": 280}}}%%
-flowchart LR
-    you([You in the Nasiko console<br/>or another agent]) -- A2A --> nasiko[Nasiko<br/>gateway · LLM router · cost · logs]
-    diagrid[Diagrid<br/>durable workflows · crash recovery<br/>agent identity · workflow history]
-    subgraph proc [agent process]
-        agent[CrewAI agent<br/>instructions + 8 graph tools<br/>search · blast radius · on-call · Cypher]
-        engine[Neo4j Relate engine<br/>Python SDK · graph in memory]
-    end
-    nasiko --> agent
-    proc <-- runs the agent loop<br/>checkpoints every step --> diagrid
-    agent --> engine
-    engine -- loads read-only --> rl[(data/orbital.rl<br/>graph file on disk)]
+Demo video: _link to be added_
+
+Built at Durable Agents Hack Day (HackerSquad, San Francisco, December 11 2026) with CrewAI,
+Relate by Neo4j, Diagrid and Nasiko.
+
+## The demo
+
+**1. What it does.** Send the agent an alert in the Nasiko chat:
+
+```
+alert: Bram Lindqvist was phished
 ```
 
----
+It revokes Bram's own credentials straight away, with no approval and no model call. It then reads
+the graph: Bram is in `crust-engineers`, which includes two secret-reader roles, which can read
+`stripe_prod` and `orders_db_readonly`. Five services use those two keys. The CrewAI agent looks at
+that map and decides which key to rotate first. The workflow then pauses for Bram's manager.
 
-## What you need
+```
+approve slow
+```
 
-- A **Diagrid Cloud** account (the free plan is fine)
-- A **Nasiko** account (the free plan is fine): <https://free.app.nasiko.com>
-- An **OpenAI API key** (or another provider, see [Models](#models))
-- This repo, cloned or forked
+For each key it creates one replacement, moves the services one at a time starting with the least
+critical, health-checks each one, and retires the old key only when all of them pass. `slow` adds
+eight seconds between moves so there is time to kill the pod.
 
-## 1. Diagrid Console: create the agent's identity
+**2. What goes wrong.** The pod is killed during the rotation. At that moment one replacement key
+exists, some services hold it and some still hold the exposed one.
 
-1. Sign in to the Diagrid Console. A project called **`default`** is ready, with the state, pub/sub
-   and agent-registry components already set up. Pick it in the project dropdown at the top.
-2. Create an agent named **`graph-sre-agent`** (or any name: it becomes your `DAPR_APP_ID`).
-   In the console it's under **Manage → Agents** *(the create button's location is unconfirmed; if
-   you can't find it, use the [Diagrid CLI](#diagrid-cli))*:
-   ```bash
-   diagrid login
-   diagrid agent create graph-sre-agent --project default --wait
-   ```
-   Until something connects, it shows **"Waiting to register"**. That's expected.
-   Each agent name is its own identity with its own workflows. Use a separate one (e.g.
-   `graph-sre-agent-dev`) for local runs, so they don't pick up your deployed agent's work.
-3. Open the agent and find **Authentication details**. Keep this page open. You'll copy four values
-   into Nasiko:
+**3. What happens next.** Nasiko starts a new pod. Diagrid picks the same run up where it left off.
+The interrupted step is sent again, the key service sees it has already applied it and answers
+from its record, and the rotation carries on with no one typing anything. `status` shows the
+report, read back from the key service and the graph, not from the agent's memory:
 
-   | The Diagrid Console shows | Environment variable |
-   | --- | --- |
-   | the agent's name | `DAPR_APP_ID` (= `graph-sre-agent`) |
-   | HTTP URL | `DAPR_HTTP_ENDPOINT` |
-   | GRPC URL | `DAPR_GRPC_ENDPOINT` |
-   | API token (copy button) | `DAPR_API_TOKEN` (secret: don't paste it anywhere else) |
+```
+- ✅ Personal access revoked: 3 of 3
+- ✅ stripe_prod: exactly one live key (v2)
+- ✅ stripe_prod: 3 of 3 services moved and healthy
+- ✅ stripe_prod: exposed key retired
+...
+| push | payments-gateway | 2 sent | 1 applied | 1 answered from record |
+Applied more than once: 0. Re-sent after a restart and answered from the key service's record: 1.
+```
 
-## 2. Nasiko console: deploy the agent
+## The recovery test
 
-1. **Make a zip of the repo** with `git archive`, so your `.env`, virtualenv and `.git` stay out of it:
-   ```bash
-   git archive --format=zip -o graph-sre-agent.zip HEAD
-   ```
-2. **Upload it.** In the Nasiko console choose **Deploy** and upload the zip *(menu names
-   unconfirmed on hosted Nasiko)*. Leave **Advanced → Persistent storage** **off**. The free plan refuses it, and the agent doesn't
-   need it. The first build takes several minutes, because CrewAI's dependencies are large.
-3. **Add the Diagrid values.** Open the agent (**Fleet → Agents → graph-sre-agent**) and scroll to
-   **Secrets**. Add the four `DAPR_*` values from step 1 (Name / Value → **Add or replace**). The agent
-   reads secrets as environment variables **when it starts**, so restart it after adding them
-   (step 5). Secrets you keep in your own **Settings → Secrets** apply to every agent you own. That's
-   where `OPENAI_API_KEY` shows up as *Inherited*.
-4. **Give it a model.** Your OpenAI key goes in an **LLM config attached to the agent**. Deployed
-   agents call models through Nasiko's router, which uses that config, not your `.env`. Without one,
-   the agent falls back to a small free platform allowance that a few questions use up. Keep the
-   config's model in step with the agent's (`gpt-6.1-terra` by default). *(Where to attach it in the
-   web UI is unconfirmed. The CLI way is at the bottom: `nasiko llm-config attach`.)*
-5. **Restart it.** After adding the secrets, click **Stop** and then **Start** at the top of the agent
-   page (a new deploy can also show *Stopped*). If it was already running, it doesn't have the
-   secrets yet. It may show *Pending* for a minute or two while the image downloads. Then click
-   **Try it** and ask:
-   *"If redis-sessions goes down, what breaks, and has that happened before?"*
+Three ways to interrupt it. All need an open incident that is waiting for approval.
 
-## 3. Watch it in the consoles
+| How | What it interrupts |
+|---|---|
+| `approve #crash` (with the secret `CRASH_DEMO=1`) | The process exits right after the key service applied the third service move, before Diagrid recorded it |
+| `approve #crash-mint` | The process exits right after the replacement key was created, before Diagrid recorded it. This is the moment a careless restart creates a second key |
+| `approve slow`, then Nasiko's pod killer | Any step you like |
 
-**Diagrid Console**
-- **Manage → Agents → graph-sre-agent**: the agent is now registered. It shows the role, goal,
-  system instructions, **Available tools** (`blast_radius`, `who_is_on_call`, …), the model
-  (gpt-6.1-terra, max iterations 12), and **Agent workflows**: one run per question, *RUNNING* or
-  *COMPLETED*, with its duration.
-- **Monitor → Workflows**: click a `dapr.crewai.GraphSreAgent.workflow` run to see its input (your
-  question and its history) and output (the answer). The **Graph** tab shows each step:
-  `call_llm_activity` → `execute_tool_activity` → `call_llm_activity` … → end, with the time each
-  one took. **History** and **Relationships** have the details.
-- **Monitor → Topology**: the agent and the components it uses.
+What to look for afterwards:
 
-**Nasiko console**
-- **Chat**: every conversation with the agent, with the answer time and **View trace** /
-  **View session**.
-- The agent's page: activity, logs, versions and builds, tokens and cost.
+- `status` in the chat: "Applied more than once: 0" and one row with 2 sent, 1 applied, 1 answered from record.
+- Nasiko logs: a line starting `RECOVERY: resuming incident=` naming the step it resumed at.
+- Diagrid Console, Monitor, Workflows: one `revokegraph.incident` run with the same id before and after, and one step that took much longer than the others.
+- The graph: the report's graph section lists the same edges after the restart as before it.
 
-**Why "durable" matters:** every LLM call and tool call is a checkpoint in Diagrid. If the agent
-crashes mid-question, the workflow picks up from the last finished step. It doesn't start over or pay
-for those tokens again.
+Killing the pod while the incident waits for approval is also safe. The wait is part of the
+workflow, so the new pod comes back still waiting.
 
-**See it happen.** Add the agent secret `CRASH_DEMO=1` and restart the agent. Then ask a question
-containing `#crash`, e.g. *"#crash Who is on call for the team that owns checkout-api?"*. The agent
-kills itself during its first tool call, like an out-of-memory crash. Nasiko restarts the container,
-the workflow carries on from its checkpoint (watch it in the Diagrid Console), and the answer shows up
-in the same chat turn: no need to ask again. This needs a Nasiko release with durable-agent stream
-recovery. The agent keeps its A2A tasks in Nasiko's state store and declares the
-`urn:nasiko:a2a:resumable-tasks:v1` extension in its card, so when the reply stream is cut, Nasiko
-keeps the turn open and asks the restarted agent for the task (A2A `GetTask`) until the workflow has
-finished (`sre_agent/get_task.py`).
-If you closed the chat before it finished, send **"continue"** in the same conversation: the resumed
-question waits for a new message there and returns its answer (`sre_agent/recovery.py`).
-(Stop and Restart in the console don't show this: they let the question in progress finish first.)
+## How the four tools are used
 
-**Spotting a recovery.** The chat looks normal, just slower. Look for `RECOVERY:` in the agent's logs
-(`nasiko logs <agent-id> -n 1000 | grep RECOVERY`, or the agent's Logs tab):
-`RECOVERY: resuming workflow=… at execute_tool_activity` when the restarted container picks the
-question up, then `RECOVERY: turn collected …` when Nasiko fetches the answer. In the Diagrid Console the
-run stays green; the interrupted step just takes much longer than usual (it includes the restart).
+| Tool | What it does here |
+|---|---|
+| **Relate** | Holds the permission graph next to the starter's service graph. One traversal answers "what could this person reach": `(:Person)-[:HAS_ROLE]->(:Role)-[:INCLUDES*]->(:Role)-[:CAN_READ]->(:SharedKey)<-[:USES_KEY]-(:Service)`. Each finished step is also written as an edge to a `:SecurityIncident` node (`REVOKED_IN`, `EXPOSED_IN`, `APPROVED`, `MOVED_IN`, `ROTATED_IN`), so one query over the map and the memory answers "what can this person still reach". See `sre_agent/access.py` and `sre_agent/memory.py`. |
+| **CrewAI** | One agent with one judgment: given the exposure map, which key to rotate first and why. It only advises on the order. It cannot revoke or rotate anything, and if it does not answer in 90 seconds the workflow carries on with the graph's default order. |
+| **Diagrid** | The incident is one workflow (`revokegraph.incident`) with the agent's triage as a child workflow. Every write to the key service is an activity with a retry policy, the approval is a durable wait, and the simulated key service keeps its state in Diagrid's key-value store. |
+| **Nasiko** | Hosts the agent, routes the model call, shows the trace and cost, and is where the pod gets killed. The report comes back through the same chat. |
 
-## 4. See the graph
+The model call sits before the risky steps on purpose. After approval nothing needs a model, so a
+killed run finishes by itself.
 
-There's no database server. The agent runs the Neo4j Relate engine **inside its own process**
-through the `relate-db` Python package, and the engine opens `data/orbital.rl` **read-only** and
-holds the graph in memory (`sre_agent/db.py`). The whole graph is that one file: you copy, commit
-and ship it with the code.
+## Why a step cannot happen twice
 
-To look at it yourself, serve the same file read-only over Bolt with the
-[Relate CLI](https://relatedb.ai) (`curl -sSfL https://relatedb.ai/install.sh | bash`):
+Diagrid runs a step again when the process died before its result was recorded. That is the
+dangerous window: the outside world has changed and the workflow does not know it yet. So every
+write carries the same key on every attempt, `<workflow instance id>:<step>:<target>`. The key
+service applies a key once and answers repeats from its record. It also refuses to retire a key
+that a service still holds.
+
+## Where state lives
+
+| State | Where | Survives a pod kill |
+|---|---|---|
+| Which steps are done, the approval wait | Diagrid workflow history | Yes |
+| Key versions, who holds what, request log, audit trail | The simulated key service, stored in Diagrid's key-value store | Yes |
+| Who can reach what | `data/orbital.rl`, read-only, shipped in the image | Yes |
+| What was done in the incident, as graph edges | A writable copy of the graph in `/dev/shm` | Rebuilt from the key service's record on every boot |
+| Chat tasks | Nasiko's state store | Yes |
+| Earlier turns of a chat | Memory | No |
+
+## Run it
+
+You need the four `DAPR_*` values from a Diagrid Catalyst agent identity in `.env` (see
+`.env.example`), and a Nasiko account for the hosted version. Setup is the same as the
+[starter](https://github.com/jpadams/durable-agents-starter-repo).
 
 ```bash
-relate serve --database data/orbital.rl --read-only --bolt 7687 --http 7474 --auth neo4j:hackathon
+uv sync
+uv run graph-build          # rebuild data/orbital.rl from data/seed and data/docs
+uv run pytest -q            # 32 tests, offline
+uv run compare              # the careless responders next to RevokeGraph, offline
+
+uv run world reset          # put the simulated key service back to its starting state
+uv run ask "alert: Bram Lindqvist was phished"
+uv run ask "approve"        # or "approve #crash" with CRASH_DEMO=1, then:
+uv run ask "status wait"
+uv run world                # key versions, request log and audit trail
 ```
 
-Open the [Neo4j Browser](https://browser.neo4j.io), connect to `neo4j://localhost:7687` as
-`neo4j` / `hackathon`, and try:
+On Nasiko, upload the folder, add the `DAPR_*` secrets, then run `nasiko restart <agent id>`
+(secrets only apply on restart, not on stop and start). In the chat: `reset`, the alert, `approve`
+or `approve slow`, `status`. The agent still answers the starter's on-call questions too.
 
-```cypher
-CALL db.schema.visualization()
-```
+## What is simulated
 
-```cypher
-MATCH p = (:Incident {id:'INC-104'})-[*1..2]-() RETURN p
-```
+The identity and key service is simulated (`sre_agent/world.py`). No real identity provider, cloud
+account or secret is touched. Orbital Pizza, its people and its services are fictional and come
+from the starter. The approval is whoever types `approve` in the chat; nothing checks that it is
+the manager.
 
-Always pass `--auth`. Without it, Relate generates a token and saves it as a file next to the
-database.
+## What was built today, and what came from the starter
 
-**Graph model**
+From [jpadams/durable-agents-starter-repo](https://github.com/jpadams/durable-agents-starter-repo):
+the A2A server, the CrewAI agent wiring, the Diagrid runner with crash recovery for model calls,
+the Orbital Pizza graph and the on-call tools. `BUILD_NOTES.md` is the starter author's log.
 
-```
-Domain graph   (:Person)-[:MEMBER_OF | ON_CALL_FOR]->(:Team)<-[:OWNED_BY]-(:Service)-[:DEPENDS_ON {mode}]->(:Service)
-               (:Incident {severity, date})-[:ROOT_CAUSE | IMPACTED]->(:Service)
-               (:Person)-[:RESPONDED_TO {role}]->(:Incident)-[:USED_RUNBOOK]->(:Runbook)-[:APPLIES_TO]->(:Service)
+Built during the event:
 
-Lexical graph  (:Document {kind})-[:HAS_CHUNK]->(:Chunk {heading, text})-[:MENTIONS]->(:Entity)
-               (:Document)-[:ABOUT]->(:Incident | :Runbook)
-```
+- `sre_agent/revoke.py`: the incident workflow, its steps, the approval gate and the chat commands
+- `sre_agent/world.py`: the simulated key service with its request log and audit trail
+- `sre_agent/access.py` and the `exposure_map` tool: the permission queries
+- `sre_agent/memory.py`: the incident's edges in the graph
+- `sre_agent/compare.py`: the careless responders
+- roles, credentials, shared keys and data assets in `data/seed/entities.json` and `build_graph.py`
+- `tests/test_revokegraph.py`
+- a fix to the starter's `graph-build`, which appended to the old graph file when run twice
 
-Every domain node also has the `:Entity` label plus `id` and `name`. The full-text indexes are
-`chunk_text` and `entity_text`.
+## Limits
 
-## 5. Make it yours
-
-To change the agent you'll want it running locally. You need **Python 3.12** and
-[uv](https://docs.astral.sh/uv/):
-
-```bash
-uv sync                      # install
-cp .env.example .env         # add OPENAI_API_KEY and the four DAPR_* values from step 1
-uv run ask "Who is on call for the team that owns checkout-api?"    # one durable question
-```
-
-> **One agent identity, one running copy.** A local run and the deployed agent with the same
-> `DAPR_APP_ID` share the same Diagrid workflows, and either one may pick up the other's work.
-> Stop the deployed agent while you test locally, or create a second Diagrid agent (e.g.
-> `graph-sre-agent-dev`) for local runs.
-
-**Where things live**
-
-| File | What it is |
-| --- | --- |
-| `sre_agent/agent.py` | The agent: role, goal and instructions (CrewAI's `backstory`) |
-| `sre_agent/tools.py` | The 8 graph tools. Each one is a Cypher query in a `@tool` function. **Start riffing here.** |
-| `sre_agent/durable.py` | Runs each question as a Diagrid workflow (Diagrid's `DaprWorkflowAgentRunner`) |
-| `sre_agent/server.py` | The A2A server Nasiko talks to |
-| `sre_agent/get_task.py` | A2A `GetTask` that finishes a task cut by a restart, from its workflow |
-| `sre_agent/nasiko_state.py` | Nasiko's durable A2A task store (vendored; in memory when `NASIKO_STATE_URL` is unset) |
-| `data/seed/entities.json`, `data/docs/**.md` | The source data. Rebuild the graph with `uv run graph-build` |
-| `AgentCard.json` | The agent's name, description, skills and **version** (bump it for each deploy) |
-
-**Ideas**
-- **Add a tool.** Copy a tool in `sre_agent/tools.py`, change the Cypher, and add it to `GRAPH_TOOLS`.
-  Give every optional argument a default, return a JSON string, and keep the output small: it goes
-  into the model's context and into a workflow checkpoint.
-- **Let a strong model write the query once.** For a common question, have a smart model (or your
-  coding agent) write and test a really good Cypher query, then wrap it in a tool. The cheap, fast
-  model only has to pick the tool. `blast_radius` was built this way: without it, the agent missed
-  indirect dependents.
-- **Swap the domain.** Replace the seed data and docs, `uv run graph-build`, then update the
-  instructions in `agent.py` and `AgentCard.json`.
-- **Check you didn't make it worse.** `uv run bench` asks five standard questions and checks each
-  answer for the facts it must contain.
-
-More in **[IDEAS.md](IDEAS.md)**.
-
-## Models
-
-`MODEL` is a [LiteLLM](https://docs.litellm.ai/docs/providers) model string, default
-`openai/gpt-6.1-terra` with `REASONING_EFFORT=low` (OpenAI shut down `gpt-5-mini` on 2026-12-11; this is its
-listed replacement). Other options: `anthropic/claude-sonnet-4-5` (with
-`ANTHROPIC_API_KEY`), or a local Ollama model (`OLLAMA_ENDPOINT`, `OLLAMA_MODEL`). On Nasiko, the
-model comes from the attached LLM config.
-
-**Speed vs. quality.** A question is a chain of model calls, so **latency ≈ steps × time per step**.
-Reasoning effort sets the time per step, and good tools cut the number of steps. With
-`gpt-5-mini@low` this agent scored **5/5** on `uv run bench` in about 65 s for all five questions
-(roughly 8–18 s each). `gpt-6.1-terra@low` hasn't been benchmarked yet: run `uv run bench` and compare. In earlier measurements (the TypeScript version), default (medium) effort
-was about 3× slower without better answers on these questions. Non-reasoning models are faster but take tool results literally, which is why the
-tools resolve names as well as ids and never come back empty.
-
-## Known limitations
-
-- **Conversation history is in memory** (per A2A conversation, text only), so a restart forgets it.
-  Storing it in Diagrid state is a good riff.
-- **Same-turn crash recovery needs a recent Nasiko** (one with durable-agent stream recovery) and a
-  crash that the restarted agent finishes within Nasiko's recovery window (a few minutes). On an older
-  Nasiko, or if the chat was closed, the resumed question waits (up to 15 minutes,
-  `RECOVERY_WAIT_SECONDS`) for your next message in the same chat ("continue"), because Nasiko's router
-  only serves LLM calls for a flow that's still open. Locally (no router) it finishes on its own. That
-  fallback's state is in memory, which is fine for one replica.
-- **CrewAI runs as one agent here, not a Crew.** Diagrid's durable runner wraps a single `Agent`.
-  Multi-agent ideas work best as several durable agents talking over A2A, with Nasiko routing between
-  them.
-- **Licenses.** Relate, CrewAI, Nasiko, Dapr and the A2A SDK are open source. Diagrid's `diagrid`
-  package is **BUSL-1.1**; check its terms if your hack outlives the weekend.
-
----
-
-## Optional: command-line equivalents
-
-Everything above works from the consoles. These do the same from a terminal, plus a few things the
-consoles don't.
-
-### Local
-
-```bash
-uv run serve              # the A2A server on :8000 (what Nasiko runs)
-uv run ask "..."          # one question from the terminal
-uv run tools-demo         # call every graph tool directly: no LLM, no key, no Diagrid
-uv run graph-query "MATCH (s:Service)-[:OWNED_BY]->(t:Team) RETURN t.name, collect(s.name)"
-uv run graph-build        # rebuild data/orbital.rl from data/seed + data/docs
-uv run bench              # five questions, graded; MODEL=... / REASONING_EFFORT=... to compare
-uv run pytest -q          # unit tests: no Diagrid, no model, no network
-docker compose up         # the image on :8000, with .env
-```
-
-### Nasiko CLI
-
-```bash
-curl -fsSL https://registry.nasiko.com/r/nasiko/install | bash
-nasiko auth login
-
-git archive --format=zip -o graph-sre-agent.zip HEAD
-nasiko upload graph-sre-agent.zip                      # version comes from AgentCard.json
-nasiko secrets set --agent graph-sre-agent DAPR_API_TOKEN '<token>'   # and the other three DAPR_*
-nasiko llm-config create --name my-openai --provider openai --model gpt-6.1-terra \
-  --api-key-secret OPENAI_API_KEY --secret-value "$OPENAI_API_KEY"
-nasiko llm-config attach graph-sre-agent my-openai     # creating isn't enough: attach it
-nasiko start graph-sre-agent
-nasiko chat --agent graph-sre-agent --new "Who should I page about stuck orders?"
-nasiko chat http://localhost:8000 "..."                # also talks to a local `uv run serve`
-nasiko deployments ls                                  # the real container state (`nasiko ps` lags)
-nasiko logs graph-sre-agent
-```
-
-Don't pass `--writable` on the free plan. Nasiko refuses it, and the agent stays marked writable for
-later uploads too (turn **Persistent storage** off in the console to reset it). After a **re**deploy,
-run `nasiko stop` and then `nasiko start`, so older versions don't keep running and compete for the
-same Diagrid workflows.
-
-### Diagrid CLI
-
-```bash
-# install: see https://docs.diagrid.io/catalyst/references/cli-reference/intro
-diagrid login
-diagrid agent create graph-sre-agent --project default --wait # create the agent identity
-diagrid project list                                    # HTTP and GRPC URLs for each project
-diagrid agent get graph-sre-agent --project default -o json   # token: .status.appIds[0].status.apiToken (secret!)
-```
-
-### Troubleshooting
-
-| Symptom | Fix |
-| --- | --- |
-| Chat says *Durable mode needs your Diagrid connection…* | A `DAPR_*` secret is missing, or was added after the agent started. Add all four, then **Stop + Start** the agent |
-| Chat error *The model `gpt-5-mini` has been deprecated* | OpenAI shut it down on 2026-12-11. Point your LLM config at `gpt-6.1-terra` (`nasiko llm-config update <config> --model gpt-6.1-terra`) and set `MODEL` to match |
-| Chat returns 503 *agent workload is not running* | **Start** the agent, or wait out *Pending*. `nasiko deployments ls` shows the real state |
-| Upload refused: *Writable agents are not on Free* | Turn **Persistent storage** off in the console (the CLI can't), then upload again |
-| *Today's free model calls are used up* | Attach an LLM config to the agent (step 2.4) |
-| A question hangs, or runs in the wrong place | Another process with the same `DAPR_APP_ID` (an old deploy, a local run) took the workflow. Stop it |
-| Every graph tool returns *internal error* | The graph file isn't readable. The Dockerfile runs `chmod -R a+rX /app`; keep it |
-| Crash loop with empty logs | Usually something writing to disk at startup. Nasiko containers have a read-only root and no `/tmp`; only `/dev/shm` (memory, lost on restart) is writable. See BUILD_NOTES item 8 |
-| CLI `stop`/`start` says *you don't have permission* | The agent was deleted and recreated under the same name. Use its id from `nasiko agents ls` (`nasiko stop <id>`), or the console's buttons |
-| A fix doesn't seem to take after a redeploy | The previous container may still be answering. Wait a minute and compare `Started server process` in the logs with your chat time |
-
-[BUILD_NOTES.md](BUILD_NOTES.md) records everything we ran into while building this, and why the
-code looks the way it does.
+- One incident at a time, and one person per incident.
+- The graph memory is a view of the key service's record. If the two ever disagree, the key
+  service is right.
+- If the pod is killed while the agent is still doing triage, that model call waits for the next
+  message in the same chat. After 90 seconds the workflow stops waiting for it and uses the
+  graph's default order. A kill after approval needs nothing.
+- Diagrid's free plan allows 50 workflows. Each incident uses two.
