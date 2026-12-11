@@ -229,4 +229,12 @@ Built during the event:
 - If the pod is killed while the agent is still doing triage, that model call waits for the next
   message in the same chat. After 90 seconds the workflow stops waiting for it and uses the
   graph's default order. A kill after approval needs nothing.
+- Send `reset` before a new alert. A second alert without it starts from the last run's key
+  state, and the graph section of the report can then say "not rotated yet: none" before the new
+  run has rotated anything.
+- Do not send `reset` while a rotation is running. A write that is already in flight can land on
+  the fresh state.
+- The report's headline says the shared keys were rotated whenever the run ends. If a health check
+  failed, the old key is left in place and the check lines show it, but the headline does not
+  change.
 - Diagrid's free plan allows 50 workflows. Each incident uses two.
