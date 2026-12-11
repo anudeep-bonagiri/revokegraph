@@ -359,6 +359,22 @@ easy to mistake for missing secrets.
 Nasiko's public repo (Nasiko-Labs/nasiko) has the web UI and server source, but it's a mirror
 synced from a private repo, so new fixes show up there late.
 
+### 17. OpenAI shut down gpt-5-mini (2026-12-11)
+
+**Hit:** chats failed with `litellm.NotFoundError … Upstream LLM error: provider returned 404 … The model
+gpt-5-mini has been deprecated`, from Nasiko's router (the attached LLM config still said `gpt-5-mini`).
+OpenAI's deprecations page lists `gpt-5-mini` shutting down on 2026-12-11, replaced by `gpt-6.1-terra`.
+
+**Checked first:** `gpt-6.1-terra`'s model page says "Tool calling requires the Responses API", and
+Diagrid's runner uses Chat Completions through LiteLLM. Calling it directly with LiteLLM (Chat Completions,
+one tool) worked: it returned the tool call in 2.6 s with `reasoning_effort=low`, 1.9 s without.
+gpt-6.x accepts `none, low, medium, high, xhigh, max` (no `minimal`).
+
+**Did:** the default `MODEL` is `openai/gpt-6.1-terra`. Reasoning effort is now also sent to `gpt-6*`, and
+`xhigh`/`max` are accepted. README, `.env.example` and the CLI example are updated. **On Nasiko, update
+the LLM config too** (`nasiko llm-config update my-openai --model gpt-6.1-terra`): the router uses
+the config's model, not ours. Not benchmarked yet with `uv run bench`.
+
 ## Good news
 
 - **The agent registers with Diagrid now.** The Python SDK writes
