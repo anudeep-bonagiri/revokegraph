@@ -237,4 +237,7 @@ Built during the event:
 - The report's headline says the shared keys were rotated whenever the run ends. If a health check
   failed, the old key is left in place and the check lines show it, but the headline does not
   change.
+- After five kills in about 45 minutes Nasiko stopped restarting the pod. `nasiko restart <agent id>`
+  brought it back and the run resumed: it had waited 9 minutes with no worker and then finished in
+  17 seconds under the same id.
 - Diagrid's free plan allows 50 workflows. Each incident uses two.
