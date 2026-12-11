@@ -102,6 +102,11 @@ With only a temp dir writable, a full durable turn works, traceparent included.
 So **CrewAI needs at least one writable directory**, and Nasiko's default agent
 container evidently has none.
 
+*Correction from Nasiko (2026-12-09):* the root filesystem is read-only and there's no `/tmp`, but
+**`/dev/shm`** (a memory-backed tmpfs) is always writable. It's RAM: it counts against the
+container's memory and is gone on restart. `_readonly_fs_guard` already tries `/dev/shm` before
+the build-time fallback below; we never logged which branch ran on Nasiko.
+
 **Did (second try, v0.2.1):** redeploy with `nasiko upload --writable`. **Nasiko refused it:**
 `Writable agents are not on Free. Upgrade to Individual to run writable agents.`
 Hackathon participants will be on Free, so the agent must run with **nothing writable**.
@@ -286,6 +291,98 @@ terminating can keep taking Diagrid workflow work for a while. A local test on t
 id got its activities run by that pod, which called Nasiko's real router. Wait a few
 minutes after stopping, or use a separate Diagrid agent (app id) for local tests.
 
+### 16. Same-turn crash recovery needs Nasiko's new release (2026-12-09)
+
+**Free still refused resumed flows on 2026-12-09.** We deployed a build without the "continue"
+fallback to free.app.nasiko.com and crashed it twice with `CRASH_DEMO=1`:
+- **CLI** (`nasiko chat --new "#crash …"`, 22:11:47 UTC): the restarted container resumed the
+  workflow, and its next LLM call (original trace id `691d492e…`) got
+  `403 traceparent does not resolve to a live flow` on all 3 attempts, 22:12:16–22:12:20.
+  The Diagrid Console showed `call_llm_activity` (3 retries) in red → end.
+- **Try it** (22:15:47): the same. `resumed workflow=…` at 22:16:28, the interrupted tool call re-ran,
+  then 403 on all 3 LLM attempts (trace `884ecf4c…`), 22:16:29–22:16:33.
+- For 20 minutes after the crash the agent received **no requests**: no `GetTask`, no resend.
+  On that release Nasiko's chat didn't ask the agent for the task. "Refresh status" only reloads
+  the chat Nasiko has stored (`invalidateChat` in `ui/shared/features/src/chat/SessionView.tsx`).
+
+**Nasiko's fix and PR #6.** Nasiko said the fix was merged but not yet in production. It isn't a
+looser router: for agents that declare the A2A extension `urn:nasiko:a2a:resumable-tasks:v1`, the
+platform keeps the chat stream and the flow open when the reply is cut by a restart, and polls
+`GetTask` (for up to about 3 minutes) until the agent reports the task finished. So the resumed LLM
+calls happen under a flow that is still live. PR #6 (from Nasiko) opts the agent in: the card
+extension, tasks in Nasiko's agent-state store (`nasiko_state.py`, `NASIKO_STATE_URL`), and
+`get_task.py`, which answers `GetTask` from the workflow. It was verified on a Nasiko enterprise
+cluster with the new release. An agent that doesn't declare the extension gets the old behaviour,
+which is why simply removing the "continue" fallback can't work.
+
+**v0.4.0 on Free (main + PR #6 + request logging, 2026-12-10 03:41 UTC): the fallback works, same-turn
+recovery isn't live yet.**
+- At startup: `nasiko_state: task state is kept in the platform state API`, so **Free does inject
+  `NASIKO_STATE_URL`** and tasks are stored by the platform.
+- A normal question answered in 7 s (2 iterations).
+- `#crash If redis-sessions goes down…` from the CLI at 03:41:17 → `Peer disconnected` at 03:41:21.
+  The platform didn't hold the stream open. The new container started at 03:41:46, resumed the
+  workflow, and at 03:41:48 the router refused it as a dead flow, so the activity waited. Nasiko
+  sent **no `GetTask`** in the next 3 minutes. Nasiko's release is still not on Free.
+- "continue" with `--session-id` at 03:45:03 → `turn attach` → `resuming … under a new live flow` →
+  `turn done iterations=2` at 03:45:10. It returned the correct blast-radius answer, including the
+  INC-103 history, and nothing was redone.
+
+**Nasiko's release reached Free on 2026-12-10, but the old agent didn't benefit.** Test at 23:29 UTC (v0.4.0,
+Try it): the router still refused the resumed call as a dead flow, the chat sent **no `GetTask`** (not
+even on Refresh status), and "continue" at 23:36:08 recovered the answer at 23:36:16. That agent had been
+created long before the release. Later the same night it was gone from the account, and `nasiko
+upload` created a **new** agent with the same name and no secrets.
+
+**Same-turn recovery verified on Free (v0.4.1 = main + PR #6, new agent, 2026-12-11 04:28 UTC).**
+`#crash` "Orders are stuck in 'preparing' again…" in Try it: the process died during its first tool
+call, a new container started at 04:28:01 and re-ran `search_knowledge`, the resumed LLM calls were
+**accepted** (no `live flow` 403 in the logs), and at 04:28:14 `turn collected … (finished after a
+restart)` / `turn done iterations=3`. That line only appears when Nasiko polls `GetTask` and the
+workflow has finished. The answer appeared in the same chat turn, and nothing had to be typed. The
+user couldn't tell from the chat that it had crashed. Workflow:
+`sre-53c88821_5e7d_40b0_8bcd_646c121537ec-t4d5677d0e5067addb8c0cd1da88f195bs9003fd8cfa753dcef01-6bfb5a98`.
+Our best guess at why the old agent didn't recover: the platform keeps the flow open only for agents
+it has registered as resumable, and the old one predated the release. If an agent doesn't recover in
+the same turn, a fresh agent (or asking Nasiko to re-register it) is worth trying.
+
+**Gotcha: CLI by name after an agent is recreated.** With the old `graph-sre-agent` gone and a new one
+of the same name, `nasiko stop graph-sre-agent` / `start` returned **403 "you don't have permission
+to do this"** (`/api/containers/graph-sre-agent/stop`). By id (`nasiko stop <agent-id>`, from
+`nasiko agents ls`) it worked. Secrets added after a start only apply after a restart, so this is
+easy to mistake for missing secrets.
+
+**Request logging.** Every JSON-RPC request is logged with its method and ids, never content:
+`a2a <method> task=… context=… message=…`. After a `#crash`, the logs show whether Nasiko polls
+`GetTask` for the task.
+
+Nasiko's public repo (Nasiko-Labs/nasiko) has the web UI and server source, but it's a mirror
+synced from a private repo, so new fixes show up there late.
+
+### 17. OpenAI shut down gpt-5-mini (2026-12-11)
+
+**Hit:** chats failed with `litellm.NotFoundError … Upstream LLM error: provider returned 404 … The model
+gpt-5-mini has been deprecated`, from Nasiko's router (the attached LLM config still said `gpt-5-mini`).
+OpenAI's deprecations page lists `gpt-5-mini` shutting down on 2026-12-11, replaced by `gpt-6.1-terra`.
+
+**Checked first:** `gpt-6.1-terra`'s model page says "Tool calling requires the Responses API", and
+Diagrid's runner uses Chat Completions through LiteLLM. Calling it directly with LiteLLM (Chat Completions,
+one tool) worked: it returned the tool call in 2.6 s with `reasoning_effort=low`, 1.9 s without.
+gpt-6.x accepts `none, low, medium, high, xhigh, max` (no `minimal`).
+
+**Did:** the default `MODEL` is `openai/gpt-6.1-terra`. Reasoning effort is now also sent to `gpt-6*`, and
+`xhigh`/`max` are accepted. README, `.env.example` and the CLI example are updated. **On Nasiko, update
+the LLM config too** (`nasiko llm-config update my-openai --model gpt-6.1-terra`): the router uses
+the config's model, not ours. Not benchmarked yet with `uv run bench`.
+
+**Then hit (v0.4.2 on Nasiko):** `litellm.BadRequestError: LLM Provider NOT provided … You passed
+model=gpt-6.1-terra`. CrewAI strips the provider prefix (`openai/gpt-6.1-terra` → `gpt-6.1-terra`,
+provider `openai`), and Diagrid's LLM activity passes that bare name to LiteLLM. LiteLLM infers the
+provider only for models in its bundled list: `gpt-5-mini` is in it (so this never showed),
+`gpt-6.1-terra` isn't. **Did (v0.4.3):** the `litellm.completion` wrapper (`llm.with_provider`) puts the
+configured provider back on a bare model name. Checked with a real call: a bare `gpt-6.1-terra` through
+the wrapper returns the tool call.
+
 ## Good news
 
 - **The agent registers with Diagrid now.** The Python SDK writes
@@ -315,3 +412,8 @@ minutes after stopping, or use a separate Diagrid agent (app id) for local tests
 - [x] Crash recovery on Nasiko with "continue" (v0.2.6, item 15). Without "continue", the
       resumed question can't finish on the router.
 - [x] Crash + "continue" in the web UI's Try it (item 15).
+- [x] Without the fallback, Free (2026-12-09) still refused resumed flows from the CLI and Try it (item 16).
+- [x] Same-turn crash recovery (PR #6) on **Free** (v0.4.1, new agent, 2026-12-11): `#crash` in Try it,
+      nothing typed, answer in the same turn, `turn collected` in the logs (item 16).
+      (Free does inject `NASIKO_STATE_URL`: confirmed with v0.4.0, item 16.)
+- [x] v0.4.0 on Free: a crash, then "continue", recovers the answer (item 16).
