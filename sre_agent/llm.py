@@ -73,6 +73,18 @@ def completion_kwargs(model: str) -> dict[str, Any]:
     return kw
 
 
+def with_provider(model: str) -> str:
+    """CrewAI strips the provider prefix ("openai/gpt-6.1-terra" -> "gpt-6.1-terra"),
+    and Diagrid's LLM activity hands LiteLLM that bare name. LiteLLM only infers
+    the provider for models in its bundled list (gpt-5-mini was; gpt-6.1-terra
+    isn't: "LLM Provider NOT provided"). Put the configured provider back."""
+    if not model or "/" in model:
+        return model
+    configured = model_name()
+    provider, _, name = configured.partition("/")
+    return f"{provider}/{model}" if name and name == model else model
+
+
 _installed = False
 
 
@@ -85,6 +97,13 @@ def install() -> None:
 
     def completion(*args: Any, **kwargs: Any) -> Any:
         model = kwargs.get("model") or (args[0] if args else "")
+        qualified = with_provider(model)
+        if qualified != model:
+            if "model" in kwargs or not args:
+                kwargs["model"] = qualified
+            else:
+                args = (qualified, *args[1:])
+            model = qualified
         for k, v in completion_kwargs(model).items():
             kwargs.setdefault(k, v)
         headers = trace.outbound_headers()

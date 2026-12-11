@@ -375,6 +375,14 @@ gpt-6.x accepts `none, low, medium, high, xhigh, max` (no `minimal`).
 the LLM config too** (`nasiko llm-config update my-openai --model gpt-6.1-terra`): the router uses
 the config's model, not ours. Not benchmarked yet with `uv run bench`.
 
+**Then hit (v0.4.2 on Nasiko):** `litellm.BadRequestError: LLM Provider NOT provided … You passed
+model=gpt-6.1-terra`. CrewAI strips the provider prefix (`openai/gpt-6.1-terra` → `gpt-6.1-terra`,
+provider `openai`), and Diagrid's LLM activity passes that bare name to LiteLLM. LiteLLM infers the
+provider only for models in its bundled list: `gpt-5-mini` is in it (so this never showed),
+`gpt-6.1-terra` isn't. **Did (v0.4.3):** the `litellm.completion` wrapper (`llm.with_provider`) puts the
+configured provider back on a bare model name. Checked with a real call: a bare `gpt-6.1-terra` through
+the wrapper returns the tool call.
+
 ## Good news
 
 - **The agent registers with Diagrid now.** The Python SDK writes
