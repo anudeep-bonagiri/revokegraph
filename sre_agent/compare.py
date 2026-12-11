@@ -4,11 +4,12 @@
 
 Runs offline against a file-backed copy of the simulated key service: no
 Diagrid, no model, no workflow quota. Three responders rotate `stripe_prod`
-and are each killed at the same point: right after the key service applied
-the move of the third service, before the responder recorded it.
+and each is killed partway through. Careless A and RevokeGraph are killed right
+after the key service applied the move of the third service, before the
+responder recorded it. Careless B is killed earlier, after its first move.
 
   careless A  restarts the rotation from the top with new request ids
-  careless B  trusts its last note ("all services moved") and retires the old key
+  careless B  assumes the rest were moved and forces the old key to retire
   RevokeGraph re-sends the interrupted step with the SAME idempotency key,
               then continues (this is what the Diagrid workflow does)
 """

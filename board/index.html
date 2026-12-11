@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RevokeGraph status board</title>
+<link rel="icon" href="data:,">
+<meta name="description" content="RevokeGraph replaces every shared key a compromised account could read. Kill the agent halfway and it picks up where it left off.">
+<style>
+:root{
+  --ink:#14161a; --soft:#5b616b; --line:#d9dce1; --bg:#fbfbf9; --panel:#fff;
+  --exposed:#b3261e; --exposed-bg:#fdecea;
+  --moving:#8a5a00; --moving-bg:#fff4d6;
+  --safe:#186a34; --safe-bg:#e6f4ea;
+  --gone:#6b7078; --gone-bg:#eef0f2;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+*{box-sizing:border-box}
+html{font-size:17px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;line-height:1.45}
+main{max-width:1240px;margin:0 auto;padding:28px 28px 64px}
+h1{font-size:2rem;line-height:1.1;margin:0 0 8px;letter-spacing:-.02em}
+h2{font-size:1.25rem;margin:0 0 6px;letter-spacing:-.01em}
+p{margin:0}
+.lede{max-width:62ch;font-size:1.06rem;color:var(--ink)}
+.status{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;margin:22px 0 14px;padding:12px 0;border-top:2px solid var(--ink);border-bottom:1px solid var(--line)}
+.status b{font-size:1.06rem}
+.status .when{color:var(--soft);font-size:.86rem;margin-left:auto;font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:.62em;height:.62em;border-radius:50%;background:var(--gone);margin-right:.45em;vertical-align:.05em}
+.dot.on{background:var(--safe)}
+.restart{margin:0 0 18px;padding:10px 14px;border-left:6px solid var(--moving);background:var(--moving-bg);font-weight:600;max-width:none}
+.restart:empty{display:none}
+.cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:36px;align-items:start}
+.key{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid var(--line)}
+.key:last-child{border-bottom:0;margin-bottom:0}
+.keyhead{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-bottom:12px}
+.keyname{font-family:var(--mono);font-size:1.1rem;font-weight:700}
+.chip{font-size:.8rem;padding:2px 9px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+.chip.exposed{color:var(--exposed);background:var(--exposed-bg)}
+.chip.new{color:var(--moving);background:var(--moving-bg)}
+.chip.live{color:var(--safe);background:var(--safe-bg)}
+.chip.retired{color:var(--gone);background:var(--gone-bg);text-decoration:line-through}
+.warn{color:var(--exposed);font-weight:700;font-size:.9rem}
+.svcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.svc{border:1px solid var(--line);border-left-width:6px;border-radius:4px;padding:10px 12px;background:var(--panel);transition:background-color .5s,border-color .5s}
+.svc .n{font-family:var(--mono);font-size:.92rem;font-weight:600;overflow-wrap:anywhere}
+.svc .s{font-size:.95rem;font-weight:700;margin-top:4px}
+.svc .d{font-size:.8rem;color:var(--soft)}
+.svc.exposed{border-color:var(--exposed);background:var(--exposed-bg)} .svc.exposed .s{color:var(--exposed)}
+.svc.moving{border-color:var(--moving);background:var(--moving-bg)} .svc.moving .s{color:var(--moving)}
+.svc.safe{border-color:var(--safe);background:var(--safe-bg)} .svc.safe .s{color:var(--safe)}
+.svc.down{border-color:var(--exposed);background:var(--exposed);color:#fff} .svc.down .d{color:#ffdad6}
+.svc.idle{border-color:var(--gone)}
+table{border-collapse:collapse;width:100%;font-size:.88rem}
+th,td{text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--soft);font-size:.8rem}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;padding-right:0;padding-left:8px;white-space:nowrap}
+td .t{font-family:var(--mono);font-size:.82rem;color:var(--soft);display:block}
+tr.again td{background:var(--moving-bg)}
+tr.cut td{background:var(--moving);color:#fff;font-weight:700;padding:6px 10px;letter-spacing:0}
+tr.twice td{background:var(--exposed-bg)}
+.note{font-size:.8rem;color:var(--moving)}
+.tally{margin-top:12px;font-size:.98rem}
+.tally b{font-variant-numeric:tabular-nums}
+.tally .bad{color:var(--exposed)}
+.checks{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 28px}
+.checks li{padding:5px 0 5px 26px;position:relative;font-size:.93rem;border-bottom:1px solid var(--line)}
+.checks li::before{position:absolute;left:0;top:5px;font-weight:700}
+.checks li.ok::before{content:"\2713";color:var(--safe)}
+.checks li.wait{color:var(--soft)} .checks li.wait::before{content:"\2026";color:var(--soft)}
+.checks li.no{color:var(--exposed);font-weight:600} .checks li.no::before{content:"\2717";color:var(--exposed)}
+section{margin-top:44px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:18px}
+.way{border-top:2px solid var(--ink);padding-top:12px}
+.way h3{font-size:1.02rem;margin:0 0 2px}
+.way .did{font-size:.9rem;color:var(--soft);min-height:2.7em;margin-bottom:12px}
+.way .svcs{grid-template-columns:1fr}
+.way .checks{grid-template-columns:1fr}
+.verdict{margin-top:12px;font-weight:700}
+.verdict.bad{color:var(--exposed)} .verdict.good{color:var(--safe)}
+.sub{color:var(--soft);max-width:70ch}
+footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--line);font-size:.86rem;color:var(--soft);max-width:80ch}
+footer p+p{margin-top:8px}
+a{color:inherit}
+@media (max-width:900px){.cols{grid-template-columns:1fr}.three{grid-template-columns:1fr}main{padding:20px 16px 48px}}
+@media (prefers-reduced-motion:reduce){.svc{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>RevokeGraph</h1>
+  <p class="lede">When an account is compromised, RevokeGraph replaces every shared key that person could read, one service at a time. Kill the agent halfway and it picks up where it left off. Nothing is applied twice.</p>
+
+  <div class="status" aria-live="polite">
+    <span id="mode"></span>
+    <b id="incident"></b>
+    <span id="latest"></span>
+    <span class="when" id="when"></span>
+  </div>
+
+  <p class="restart" id="restart" aria-live="polite"></p>
+
+  <div class="cols">
+    <div>
+      <h2>Keys and the services that hold them</h2>
+      <div id="keys" style="margin-top:14px"></div>
+    </div>
+    <div>
+      <h2>Requests the key service received</h2>
+      <div id="log" style="margin-top:10px"></div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:30px">The end state it has to reach</h2>
+  <ul class="checks" id="checks"></ul>
+
+  <section>
+    <h2>A kill during one rotation, three ways to recover</h2>
+    <p class="sub">Each responder was killed part way through replacing <span style="font-family:var(--mono)">stripe_prod</span>. These are the end states read back from the key service, produced by <span style="font-family:var(--mono)">uv run compare</span> in the repo.</p>
+    <div class="three" id="cmp"></div>
+  </section>
+
+  <footer>
+    <p>The identity and key service is simulated. No real identity provider, cloud account or secret is touched. Orbital Pizza, its people and its services are fictional and come from the starter repo.</p>
+    <p>Built at Durable Agents Hack Day, San Francisco, December 11 2026, with CrewAI, Relate by Neo4j, Diagrid and Nasiko.</p>
+  </footer>
+</main>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  var OPS = {
+    revoke_credential: "Cut personal access",
+    flag_compromised: "Mark key as exposed",
+    record_approval: "Record the approval",
+    mint: "Create replacement key",
+    push: "Move service to new key",
+    verify: "Health check",
+    retire: "Retire old key"
+  };
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function nameOf(d, t) {
+    var g = ["credentials", "keys", "services"];
+    for (var i = 0; i < g.length; i++) if (d[g[i]] && d[g[i]][t]) return d[g[i]][t].name;
+    return t;
+  }
+  function isLive(m) { return m.status === "ACTIVE" || m.status === "ISSUED"; }
+  function touched(d, kid) {
+    var vs = Object.keys(d.keys[kid].versions).map(function (v) { return d.keys[kid].versions[v]; });
+    return vs.length > 1 || vs.some(function (m) { return m.status !== "ACTIVE"; });
+  }
+  function svcState(d, kid, s) {
+    var v = s.keys[kid], st = d.keys[kid].versions[v].status;
+    if (st === "RETIRED") return ["down", "Down", "still holds retired " + v];
+    if (st === "COMPROMISED") return ["exposed", "On the exposed key", v];
+    if (s.verified && s.verified[kid] === v && v !== "v1") return ["safe", "Safe", "on " + v + ", health check passed"];
+    if (v !== "v1") return ["moving", "Moved", "on " + v + ", waiting for health check"];
+    return ["idle", "Normal", "on " + v];
+  }
+  function keyHTML(d, kid) {
+    var k = d.keys[kid], vs = Object.keys(k.versions), live = vs.filter(function (v) { return isLive(k.versions[v]); });
+    var chips = vs.map(function (v) {
+      var st = k.versions[v].status;
+      var cls = st === "COMPROMISED" ? "exposed" : st === "RETIRED" ? "retired" : st === "ISSUED" ? "new" : "live";
+      var word = st === "COMPROMISED" ? "exposed" : st === "RETIRED" ? "retired" : st === "ISSUED" ? "new" : "live";
+      return '<span class="chip ' + cls + '">' + esc(v) + " " + word + "</span>";
+    }).join("");
+    var warn = live.length > 1 ? '<span class="warn">' + live.length + " live keys at once</span>" : "";
+    var svcs = Object.keys(d.services).filter(function (sid) { return kid in d.services[sid].keys; }).map(function (sid) {
+      var s = d.services[sid], st = svcState(d, kid, s);
+      return '<div class="svc ' + st[0] + '"><div class="n">' + esc(s.name) + '</div><div class="s">' + st[1] + '</div><div class="d">' + esc(st[2]) + "</div></div>";
+    }).join("");
+    return '<div class="key"><div class="keyhead"><span class="keyname">' + esc(k.name) + "</span>" + chips + warn + '</div><div class="svcs">' + svcs + "</div></div>";
+  }
+  function groups(d) {
+    var order = [], map = {};
+    (d.requests || []).forEach(function (r) {
+      var key = r.op + "|" + r.target, g = map[key];
+      if (!g) { g = map[key] = { op: r.op, target: r.target, sent: 0, applied: 0, again: 0, errors: [] }; order.push(g); }
+      g.sent++;
+      if (r.outcome === "applied") g.applied++;
+      else if (r.outcome === "replayed") g.again++;
+      else g.errors.push(r.outcome || "?");
+    });
+    return order;
+  }
+  function logHTML(d) {
+    var gs = groups(d);
+    if (!gs.length) return '<p class="sub">Nothing yet. Requests appear here as the agent works.</p>';
+    var twice = 0, again = 0, marked = false;
+    var rows = gs.map(function (g) {
+      if (g.applied > 1) twice++;
+      again += g.again;
+      var note = "";
+      if (g.again) note = '<span class="note">sent again after a restart, answered from the record</span>';
+      else if (g.applied > 1) note = '<span class="note" style="color:var(--exposed)">applied more than once</span>';
+      else if (g.errors.indexOf("503") > -1) note = '<span class="note">got a 503, tried again</span>';
+      else if (g.errors.length) note = '<span class="note">' + esc(g.errors.join(", ")) + "</span>";
+      var mark = (g.again && !marked) ? '<tr class="cut"><td colspan="3">The agent was killed here and a new one took over the same run</td></tr>' : "";
+      if (g.again) marked = true;
+      return mark + '<tr class="' + (g.applied > 1 ? "twice" : g.again ? "again" : "") + '"><td>' + esc(OPS[g.op] || g.op) + '<span class="t">' + esc(nameOf(d, g.target)) + "</span>" + note +
+        '</td><td class="num">' + g.sent + '</td><td class="num">' + g.applied + "</td></tr>";
+    }).join("");
+    return '<table><thead><tr><th>Step</th><th class="num">Sent</th><th class="num">Applied</th></tr></thead><tbody>' + rows + "</tbody></table>" +
+      '<p class="tally">Applied more than once: <b class="' + (twice ? "bad" : "") + '">' + twice + "</b><br>Sent again after a restart and answered from the record: <b>" + again + "</b></p>";
+  }
+  function checks(d, pid, kids) {
+    var out = [];
+    if (pid) {
+      var creds = Object.keys(d.credentials || {}).map(function (c) { return d.credentials[c]; }).filter(function (c) { return c.owner === pid; });
+      var cut = creds.filter(function (c) { return c.status === "REVOKED"; }).length;
+      if (creds.length) out.push([cut === creds.length, "Personal access cut: " + cut + " of " + creds.length]);
+    }
+    kids.forEach(function (kid) {
+      var k = d.keys[kid], vs = Object.keys(k.versions);
+      var live = vs.filter(function (v) { return isLive(k.versions[v]); });
+      var exposed = vs.filter(function (v) { return k.versions[v].status === "COMPROMISED"; });
+      var users = Object.keys(d.services).map(function (s) { return d.services[s]; }).filter(function (s) { return kid in s.keys; });
+      var ok = users.filter(function (s) { return live.indexOf(s.keys[kid]) > -1 && s.verified && s.verified[kid] === s.keys[kid]; });
+      out.push([live.length === 1, k.name + ": exactly one live key (" + (live.join(", ") || "none") + ")"]);
+      out.push([ok.length === users.length, k.name + ": " + ok.length + " of " + users.length + " services moved and healthy"]);
+      out.push([!exposed.length, exposed.length ? k.name + ": exposed key " + exposed.join(", ") + " still valid" : k.name + ": exposed key retired"]);
+    });
+    var down = Object.keys(d.services).map(function (s) { return d.services[s]; }).filter(function (s) {
+      return Object.keys(s.keys).some(function (kid) { return d.keys[kid].versions[s.keys[kid]].status === "RETIRED"; });
+    }).map(function (s) { return s.name; });
+    out.push([!down.length, down.length ? "Services down: " + down.join(", ") : "No service down"]);
+    return out;
+  }
+  function checksHTML(list, pending) {
+    return list.map(function (c) { return '<li class="' + (c[0] ? "ok" : pending ? "wait" : "no") + '">' + esc(c[1]) + "</li>"; }).join("");
+  }
+
+  function render(d, live, at) {
+    var uses = function (k) { return Object.keys(d.services).filter(function (s) { return k in d.services[s].keys; }).length; };
+    var kids = Object.keys(d.keys).sort(function (a, b) { return uses(b) - uses(a); }), hot = kids.filter(function (k) { return touched(d, k); });
+    $("mode").innerHTML = '<span class="dot' + (live ? " on" : "") + '"></span>' + (live ? "Live from the key service" : "Sample from an offline run");
+    var inc = d.incident;
+    $("incident").textContent = inc && inc.person ? inc.person.name + "'s account was compromised" + (inc.status === "converged" ? ". Finished" : inc.status === "denied" ? ". Rotation denied" : (d.requests || []).some(function (r) { return r.op === "record_approval"; }) ? ". Replacing keys" : ". Waiting for approval") : hot.length ? "Incident in the record" : "No incident. Waiting for an alert";
+    var last = (d.audit || [])[(d.audit || []).length - 1];
+    $("latest").textContent = last ? "Latest: " + last.event + (last.target ? ", " + last.target : "") : "";
+    $("when").textContent = at ? "Updated " + new Date(at).toLocaleTimeString() : "";
+    $("keys").innerHTML = (hot.length ? hot : kids).map(function (k) { return keyHTML(d, k); }).join("");
+    $("log").innerHTML = logHTML(d);
+    var again = (d.requests || []).filter(function (r) { return r.outcome === "replayed"; }).length;
+    var twice = groups(d).filter(function (g) { return g.applied > 1; }).length;
+    $("restart").textContent = again ? "The agent was killed mid-run and came back. " + again + (again === 1 ? " step was" : " steps were") +
+      " sent again and answered from the record." + (twice ? "" : " Nothing was applied twice.") : "";
+    var done = hot.length && checks(d, inc && inc.person && inc.person.id, hot).every(function (c) { return c[0]; });
+    $("checks").innerHTML = hot.length ? checksHTML(checks(d, inc && inc.person && inc.person.id, hot), !done) : '<li class="wait">Checks appear once an incident starts</li>';
+  }
+
+  // ---- the three ways to recover (fixed data from uv run compare)
+  var WAYS = [
+    ["a", "Restarts from the top", "No memory of the first attempt, so it creates a replacement again.", "bad", "Two live keys. Nobody is tracking one of them."],
+    ["b", "Trusts its last note", "Killed after the first move. Its note said the services were moving, so it assumes the rest are done and forces the old key to retire.", "bad", "Two services go down."],
+    ["rg", "RevokeGraph", "Sends the one interrupted step again with the same key, then carries on.", "good", "One live key. Every service moved. Old key retired."]
+  ];
+  $("cmp").innerHTML = WAYS.map(function (w) {
+    var d = window.COMPARE[w[0]], kid = Object.keys(d.keys)[0];
+    return '<div class="way"><h3>' + w[1] + '</h3><p class="did">' + w[2] + "</p>" + keyHTML(d, kid) +
+      '<ul class="checks">' + checksHTML(checks(d, null, [kid]), false) + '</ul><p class="verdict ' + w[3] + '">' + w[4] + "</p></div>";
+  }).join("");
+
+  // ---- live state, polled gently so it cannot eat the store's request quota
+  var sample = (function () { var s = JSON.parse(JSON.stringify(window.COMPARE.rg)); return s; })();
+  var lastKey = "", quiet = 0, lastLive = null;
+  function tick() {
+    if (document.hidden) { setTimeout(tick, 3000); return; }
+    fetch("/api/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.live && j.doc) {
+        var k = JSON.stringify(j.doc.requests || []).length + ":" + JSON.stringify(j.doc.keys);
+        quiet = k === lastKey ? quiet + 1 : 0; lastKey = k;
+        render(j.doc, true, j.at);
+        lastLive = j;
+      } else if (lastLive) { render(lastLive.doc, true, lastLive.at); }
+      else { render(sample, false, 0); quiet = 100; }
+    }).catch(function () { if (lastLive) render(lastLive.doc, true, lastLive.at); else { render(sample, false, 0); quiet = 100; } }).then(function () {
+      setTimeout(tick, quiet > 60 ? 15000 : 2000);
+    });
+  }
+  render(sample, false, 0);
+  tick();
+})();
+</script>
+</body>
+</html>
