@@ -1,21 +1,25 @@
 # RevokeGraph
 
+**A breach-response agent that finishes a credential rotation with every write applied once,
+however many times the agent is killed in the middle.**
+
+Demo video (4 minutes, captions, no sound): https://revokegraph.vercel.app/demo.mp4
+Status board (replays a real recorded run): https://revokegraph.vercel.app
+
+Built at Durable Agents Hack Day (HackerSquad, San Francisco, December 11 2026) with Diagrid
+Catalyst, CrewAI, Relate by Neo4j and Nasiko.
+
+## The problem
+
 For the security engineer on call: when someone is phished, every shared key they could read has
 to be replaced in every service that holds it, in the right order. That is the part that does not
 get done. GitGuardian retested the leaked secrets it had confirmed valid in 2022 and found more
 than 64% still valid in January 2026
 ([State of Secrets Sprawl 2026](https://blog.gitguardian.com/the-state-of-secrets-sprawl-2026/)).
 
-RevokeGraph does that part. It walks a permission graph to find every shared key the person could
-reach, asks their manager to approve, and replaces each key one service at a time. It runs as one
-durable workflow, so killing the agent in the middle cannot leave a second live key behind or
-retire a key that a service still uses.
-
 For the one phished engineer in this demo that is 2 shared keys, 5 services and 20 writes that
-have to happen in order. One wrong retry leaves a stolen Stripe key live, or takes checkout and
-payments down.
-
-A kill during one rotation, handled three ways (`uv run compare`, offline, takes two seconds):
+have to happen in order. A rotation that dies halfway is worse than none, and the obvious ways to
+recover make it worse (`uv run compare`, offline, two seconds):
 
 | Responder | After the kill it | Result |
 |---|---|---|
@@ -23,90 +27,49 @@ A kill during one rotation, handled three ways (`uv run compare`, offline, takes
 | Careless B | is killed after the first move, assumes the rest are done, and forces the old key to retire | `checkout-api` and `payments-gateway` go down |
 | RevokeGraph | sends the one interrupted step again, and the key service applies it once | One live key, every service moved, old key retired |
 
-Demo video (4 minutes, captions, no sound): https://revokegraph.vercel.app/demo.mp4
+## Measured on the deployed agent
 
-Status board: `node board/local.js .env`, then open http://127.0.0.1:8793. It reads the key
-service every two seconds and draws the people, keys and services as a map: red is what the
-stolen account can still use, black is on a replacement key. A public copy that replays a
-recorded run is at https://revokegraph.vercel.app.
+Six interruptions on the agent running on Nasiko, December 11 2026, Pacific time. Every run
+finished under the same Diagrid workflow id it started with. In every one the key service
+recorded **0 writes applied more than once**.
 
-Built at Durable Agents Hack Day (HackerSquad, San Francisco, December 11 2026) with CrewAI,
-Relate by Neo4j, Diagrid and Nasiko.
+| # | Time | Interrupted | Worker gone for | What the record shows |
+|---|---|---|---|---|
+| 1 | 2:11 PM | right after the key service applied the third service move, before Diagrid recorded it | about 40 s | `push payments-gateway`: sent 2, applied 1. 22 requests, 20 applied, one 503 retried |
+| 2 | 2:31 PM | right after the replacement key was created, before Diagrid recorded it | about 30 s | `mint stripe_prod`: sent 2, applied 1. No third key version exists |
+| 3 | 2:37 PM | same point as run 1, with 8 s timers between moves | 39 s | `push payments-gateway`: sent 2, applied 1 |
+| 4 | 2:47 PM | same point as run 1. This is the run in the video | 49 s | `push payments-gateway`: sent 2, applied 1 |
+| 5 | 2:53 PM | same point, and Nasiko did not restart the pod | 9 min 19 s | resumed 17 s after a manual `nasiko restart`. Sent 2, applied 1 |
+| 6 | 3:05 PM | pod restarted during the model's triage call, and again while waiting for approval | n/a | the 90 s timer fired and the default order was used. The approval wait survived the second restart and then took the decision |
 
-## The demo
+Runs 1 to 5 used the crash switch, which ends the process with `os._exit(1)` right after the key
+service answered. Run 6 was an outside `nasiko restart`.
 
-**1. What it does.** Send the agent an alert in the Nasiko chat:
-
-```
-alert: Bram Lindqvist was phished
-```
-
-It revokes Bram's own credentials straight away, with no approval and no model call. It then reads
-the graph: Bram is in `crust-engineers`, which includes two secret-reader roles, which can read
-`stripe_prod` and `orders_db_readonly`. Five services use those two keys. The CrewAI agent looks at
-that map and decides which key to rotate first. The workflow then pauses for Bram's manager.
-
-```
-approve slow
-```
-
-For each key it creates one replacement, moves the services one at a time starting with the least
-critical, health-checks each one, and retires the old key only when all of them pass. `slow` adds
-eight seconds between moves so there is time to kill the pod.
-
-**2. What goes wrong.** The pod is killed during the rotation. At that moment one replacement key
-exists, some services hold it and some still hold the exposed one.
-
-**3. What happens next.** Nasiko starts a new pod. Diagrid picks the same run up where it left off.
-The interrupted step is sent again, the key service sees it has already applied it and answers
-from its record, and the rotation carries on with no one typing anything. `status` shows the
-report, read back from the key service and the graph, not from the agent's memory:
-
-```
-- ✅ Personal access revoked: 3 of 3
-- ✅ stripe_prod: exactly one live key (v2)
-- ✅ stripe_prod: 3 of 3 services moved and healthy
-- ✅ stripe_prod: exposed key retired
-...
-| push | payments-gateway | 2 sent | 1 applied | 1 answered from record |
-Applied more than once: 0. Re-sent after a restart and answered from the key service's record: 1.
-```
-
-**Measured on the deployed agent, December 11 2026, 2:11 PM Pacific.** `approve #crash` made the
-pod exit right after the key service applied the third service move. A new pod was up 40 seconds
-later and the run finished with no one typing. The run sent 22 requests to the key service. 20 were
-applied. One got a 503 and was retried. One was sent again after the restart and was answered from
-the record. Nothing was applied twice. The run id was the same before and after the kill:
+Run 1's id, the same before and after the kill:
 `sre-ses_3e68bf2094884484a292528dac83f7f8-te8c96eda62be4ab0ae41e4fb9856814fsfa8f9d110b7244c3f01-cea65266`.
-A second run at 2:31 PM killed the pod right after the replacement key was created. No second key
-was made, and the new pod rebuilt the incident's 7 graph edges from the key service's record when
-it started.
 
-## The recovery test
+After each restart the new pod logs the step it resumed at and rebuilds the incident's graph
+edges from the key service's record:
 
-Three ways to interrupt it. All need an open incident that is waiting for approval. Without the
-secret `CRASH_DEMO=1` the two crash switches are ignored and the approval goes through as normal.
-
-| How | What it interrupts |
-|---|---|
-| `approve #crash` (with the secret `CRASH_DEMO=1`) | The process exits right after the key service applied the third service move, before Diagrid recorded it |
-| `approve #crash-mint` (same secret) | The process exits right after the replacement key was created, before Diagrid recorded it. This is the moment a careless restart creates a second key |
-| `approve slow`, then Nasiko's pod killer | Any step you like |
-
-What to look for afterwards:
-
-- `status` in the chat: "Applied more than once: 0" and one row with 2 sent, 1 applied, 1 answered from record.
-- Nasiko logs: a line starting `RECOVERY: resuming incident=` naming the step it resumed at.
-- Diagrid Console, Monitor, Workflows: one `revokegraph.incident` run with the same id before and after, and one step that took much longer than the others.
-- The graph: the report's graph section lists the same edges after the restart as before it.
+```
+RECOVERY: resuming incident=sre-ses_9476...-b021ae3b at step [mint key-stripe-prod]; it was started by a process that is gone
+[graph] incident memory rebuilt from the key service's record: 7 edges
+```
 
 Offline, `uv run pytest -q tests/test_kill_everywhere.py` kills the run at each of its 20 write
 steps, once before and once after the key service applied the step, plus two kills around the
 503. 42 of 42 end correctly and nothing is applied twice. It drives the real workflow function
 with a small stand-in for Diagrid's replay.
 
-Killing the pod while the incident waits for approval is also safe. The wait is part of the
-workflow, so the new pod comes back still waiting.
+## For judges: where each question is answered
+
+| Question | Where |
+|---|---|
+| Was it interrupted in the middle of a side effect, and did anything happen twice? | The table above, the video from 1:00, [The recovery test](#the-recovery-test) |
+| Who is it for and what does failure cost? | [The problem](#the-problem) |
+| Does graph state persist across the interruption? | [The graph](#the-graph), and the graph section of the `status` report |
+| Does it pause for a person and resume the same run? | Phase 2 in [One run](#one-run-start-to-finish), run 6 above |
+| How do I run it and what are its limits? | [Run it](#run-it), [Where state lives](#where-state-lives), [Limits](#limits) |
 
 ## One run, start to finish
 
@@ -132,37 +95,200 @@ flowchart TD
     style L fill:#dfd,stroke:#080
 ```
 
-## How the four tools are used
+In the Nasiko chat:
 
-| Tool | What it does here |
-|---|---|
-| **Relate** | Holds the permission graph next to the starter's service graph. One pattern finds every shared key a person could read and every service that uses it: `(:Person)-[:HAS_ROLE]->(:Role)-[:INCLUDES*0..3]->(:Role)-[:CAN_READ]->(:SharedKey)<-[:USES_KEY]-(:Service)`. Follow-up queries add the owner and on-call for each service. Each finished step is also written as an edge to a `:SecurityIncident` node (`REVOKED_IN`, `EXPOSED_IN`, `APPROVED`, `MOVED_IN`, `ROTATED_IN`), so a graph query over the map and the memory answers "what can this person still reach". See `sre_agent/access.py` and `sre_agent/memory.py`. |
-| **CrewAI** | One agent with one judgment: given the exposure map, which key to rotate first and why. It only advises on the order. It cannot revoke or rotate anything, and if it does not answer in 90 seconds the workflow carries on with the graph's default order. |
-| **Diagrid** | The incident is one workflow (`revokegraph.incident`) with the agent's triage as a child workflow. Every write to the key service is an activity with a retry policy, the approval is a durable wait, and the simulated key service keeps its state in Diagrid's key-value store. |
-| **Nasiko** | Hosts the agent, routes the model call, shows the trace and cost, and is where the pod gets killed. The report comes back through the same chat. |
+```
+alert: Bram Lindqvist was phished      contain, map the exposure, triage, then wait
+approve                                rotate (approve slow adds 8 s between moves)
+status                                 the report, read back from the key service and the graph
+```
 
-The model call sits before the risky steps on purpose. After approval nothing needs a model, so a
-killed run finishes by itself.
+The whole incident is one Dapr workflow on Diagrid Catalyst, `revokegraph.incident`. Simplified
+from `sre_agent/revoke.py`:
 
-## Why a step cannot happen twice
+```python
+def incident_workflow(ctx, inp):
+    # Phase 1, contain. Plain code, no approval, no model.
+    exposure = yield ctx.call_activity("map_exposure", input=person)        # Relate traversal
+    ...revoke each personal credential, flag each shared key as compromised...
+
+    # Phase 2, triage and approval. The model only advises on the order.
+    child = ctx.call_child_workflow(agent_workflow, input=triage_input, instance_id=triage_id)
+    timer = ctx.create_timer(timedelta(seconds=90))
+    first = yield when_any([child, timer])           # a dead model call cannot block the incident
+    approval = yield ctx.wait_for_external_event("approval", timeout=timedelta(minutes=45))
+
+    # Phase 3, rotate. Plain code, no model. Safe to kill anywhere.
+    for k in keys:                                   # order from the model, or the graph's default
+        minted = yield _call(ctx, run, "mint", k["id"], f"mint:{k['id']}")
+        for s in k["services"]:                      # lowest tier first
+            yield _call(ctx, run, "push", s["id"], f"push:{k['id']}:{s['id']}", version=minted["version"])
+            check = yield _call(ctx, run, "verify", s["id"], f"verify:{k['id']}:{s['id']}")
+        if all_healthy:
+            yield _call(ctx, run, "retire", k["id"], f"retire:{k['id']}")
+    return (yield ctx.call_activity("final_report", input=done))
+
+
+def _call(ctx, run, op, target, step, **args):       # every write goes through here
+    return ctx.call_activity(
+        "key_service",
+        input={"op": op, "target": target, "idem": f"{run}:{step}", "run": run, "args": args},
+        retry_policy=RETRY,                          # 2 s first retry, x2 backoff, 15 s cap, 6 attempts
+    )
+```
+
+Design choices that matter for recovery:
+
+- **The model call sits before the risky steps.** After approval nothing needs a model, so a
+  killed run finishes by itself with no one in the chat.
+- **Every write is one activity with a retry policy.** The simulated key service answers the
+  first move of `checkout-api` with a 503 on purpose, so every run exercises it.
+- **The approval is a durable wait**, not a polling loop. Killing the pod while it waits changes
+  nothing: the new pod comes back still waiting.
+- **The old key is retired last, and only if every service passed its check.** The key service
+  itself also refuses to retire a key that a service still holds.
+
+## Why a step cannot be applied twice
 
 Diagrid runs a step again when the process died before its result was recorded. That is the
 dangerous window: the outside world has changed and the workflow does not know it yet. So every
 write carries a request id that is the same on every attempt:
-`<workflow instance id>:<step>:<target>`. The key service applies each request id once. A repeat
-changes nothing and gets the first answer back. The key service also refuses to retire a shared
-key that a service still holds.
+
+```
+<workflow instance id>:<step>:<target>
+
+sre-ses_...-cea65266:push:key-stripe-prod:svc-payments
+```
+
+The key service (`sre_agent/world.py`) keeps the first answer for each request id. A repeat
+changes nothing, gets the first answer back, and is logged as answered from the record:
+
+```python
+def act(op, target, idem, run, **args):            # simplified
+    doc = load()                                   # one document, read with its ETag
+    if idem in doc["effects"]:
+        log(outcome="replayed")
+        return {**doc["effects"][idem], "replayed": True}
+    result = apply(doc, op, target, args)          # may raise Transient (503) or Refused
+    doc["effects"][idem] = result
+    save(doc)                                      # first-write-wins on the ETag, retried on conflict
+    return {**result, "replayed": False}
+```
+
+What each kind of interruption does:
+
+| The kill lands | Diagrid | Key service | Shown by |
+|---|---|---|---|
+| before the write reached the key service | runs the step again | sees it for the first time, applies it | offline test, 20 kill points |
+| after the write was applied, before Diagrid recorded it | runs the step again | same request id, answers from its record | runs 1 to 5, offline test, 20 kill points |
+| on the 503, or between the 503 and its retry | retries with backoff | applies it once | offline test, 2 kill points, and every run |
+| while waiting for approval | keeps the wait | nothing | run 6 |
+| during the model's triage call | the 90 s timer wins | nothing | run 6 |
+| and no pod comes back | the run waits for a worker | nothing | run 5, 9 min 19 s |
+
+The `status` report is read back from the key service, not from the agent's memory. From run 1:
+
+```
+- ✅ stripe_prod: exactly one live key (v2)
+- ✅ stripe_prod: 3 of 3 services moved and healthy
+- ✅ stripe_prod: exposed key retired
+| Step | Target | Requests sent | Applied | Answered from record | Errors |
+| push | checkout-api | 2 | 1 | 0 | 503 |
+| push | payments-gateway | 2 | 1 | 1 | - |
+Applied more than once: 0. Re-sent after a restart and answered from the key service's record: 1. Transient 503s retried with backoff: 1.
+```
+
+## How the four tools are used
+
+| Tool | What it does here |
+|---|---|
+| **Diagrid Catalyst** | Runs `revokegraph.incident` and the agent's triage as a child workflow. Every write is an activity with a retry policy, the 90 s triage limit is a durable timer raced with `when_any`, the approval is `wait_for_external_event`, and the key service keeps its state in Diagrid's key-value store, outside the pod. |
+| **Relate by Neo4j** | Holds the permission graph next to the starter's service graph (118 nodes, 362 relationships). One pattern finds every shared key a person could read and every service that uses it. Each finished step is also written as an edge to a `:SecurityIncident` node, so a graph query over the map and the memory answers "what can this person still reach". |
+| **CrewAI** | One agent with one judgment: given the exposure map from its `exposure_map` tool, which key to rotate first and why. It only advises on the order. It cannot revoke or rotate anything, and if it does not answer in 90 seconds the workflow carries on with the graph's default order. |
+| **Nasiko** | Hosts the agent, routes the model call, shows the trace and cost, and is where the pod gets killed. The report comes back through the same chat. |
+
+## The graph
+
+Added to the starter's graph (`data/seed/entities.json`, `sre_agent/build_graph.py`):
+
+```
+(:Person)-[:HAS_ROLE]->(:Role)-[:INCLUDES]->(:Role)-[:CAN_READ]->(:SharedKey)-[:UNLOCKS]->(:DataAsset)
+(:Service)-[:USES_KEY]->(:SharedKey)
+(:Credential)-[:BELONGS_TO]->(:Person)-[:REPORTS_TO]->(:Person)
+```
+
+The exposure query (`sre_agent/access.py`). Bram has no direct grant on either key. Both are
+reached through a role that includes another role:
+
+```cypher
+MATCH (p:Person {id: $pid})-[:HAS_ROLE]->(r0:Role)-[:INCLUDES*0..3]->(r:Role)-[:CAN_READ]->(k:SharedKey)
+RETURN k.id, k.name, collect(DISTINCT r0.name) AS roles, collect(DISTINCT r.name) AS via
+```
+
+Follow-up queries add what each key unlocks, the services that use it with tier and on-call, and
+how many services depend on each of those. That decides the move order: lowest tier first.
+
+Incident memory (`sre_agent/memory.py`) is a second, writable copy of the graph. Each finished
+step becomes an edge to the incident:
+
+```
+(:Person)-[:COMPROMISED_IN]->(:SecurityIncident)
+(:Credential)-[:REVOKED_IN]->(:SecurityIncident)
+(:SharedKey)-[:EXPOSED_IN {version}]->(:SecurityIncident)
+(:Person)-[:APPROVED]->(:SecurityIncident)
+(:Service)-[:MOVED_IN {key, version}]->(:SecurityIncident)
+(:SharedKey)-[:ROTATED_IN {from, to}]->(:SecurityIncident)
+```
+
+A pod has no disk that survives a kill, so the copy lives in `/dev/shm` and every edge is derived
+from the key service's record. The new pod writes the same edges back when it starts (7 edges in
+run 2, 9 in runs 3 and 5) and adds the rest as the run finishes (14). The report then runs this
+over the map and the memory together:
+
+```cypher
+MATCH (p:Person {id: $pid})-[:HAS_ROLE]->(:Role)-[:INCLUDES*0..3]->(:Role)-[:CAN_READ]->(k:SharedKey)
+WHERE NOT (k)-[:ROTATED_IN]->(:SecurityIncident {id: $run})
+RETURN DISTINCT k.name
+```
+
+After a finished run it returns nothing, and the report says "shared keys this person could read
+that are not rotated yet: none".
 
 ## Where state lives
 
 | State | Where | Survives a pod kill |
 |---|---|---|
-| Which steps are done, the approval wait | Diagrid workflow history | Yes |
-| Key versions, who holds what, request log, audit trail | The simulated key service, stored in Diagrid's key-value store | Yes |
+| Which steps are done, the timers, the approval wait | Diagrid workflow history | Yes |
+| Key versions, who holds what, request log, audit trail | The simulated key service, one document in Diagrid's key-value store | Yes |
 | Who can reach what | `data/orbital.rl`, read-only, shipped in the image | Yes |
 | What was done in the incident, as graph edges | A writable copy of the graph in pod memory (`/dev/shm`) | Yes, by rebuild. The new pod writes the same edges back from the key service's record when it starts, and a test checks it |
 | Chat tasks | Nasiko's state store | Yes |
 | Earlier turns of a chat | Memory | No |
+
+## The recovery test
+
+On the deployed agent. All three need an open incident that is waiting for approval. Without the
+secret `CRASH_DEMO=1` the two crash switches are ignored and the approval goes through as normal.
+
+| How | What it interrupts |
+|---|---|
+| `approve #crash` | The process exits right after the key service applied the third service move, before Diagrid recorded it |
+| `approve #crash-mint` | The process exits right after the replacement key was created, before Diagrid recorded it. This is the moment a careless restart creates a second key |
+| `approve slow`, then kill or restart the pod from outside | Any step you like |
+
+What to look for afterwards:
+
+- `status` in the chat: "Applied more than once: 0" and one row with 2 sent, 1 applied, 1 answered from record.
+- Nasiko logs: a line starting `RECOVERY: resuming incident=` naming the step it resumed at.
+- Diagrid Console, Workflows: one `revokegraph.incident` run with the same id before and after, and one step that took much longer than the others.
+- The graph section of `status`: the same edges after the restart as before it.
+
+Offline, with no accounts:
+
+```bash
+uv run pytest -q tests/test_kill_everywhere.py     # 42 kill points, 0 applied twice
+uv run compare                                     # the careless responders next to RevokeGraph
+```
 
 ## Run it
 
@@ -196,13 +322,22 @@ On Nasiko, upload the folder, add the `DAPR_*` secrets, then run `nasiko restart
 (secrets only apply on restart, not on stop and start). In the chat: `reset`, the alert, `approve`
 or `approve slow`, `status`. The agent still answers the starter's on-call questions too.
 
+Status board: `node board/local.js .env`, then open http://127.0.0.1:8793. It reads the key
+service every two seconds and draws the people, keys and services as a map: red is what the
+stolen account can still use, black is on a replacement key.
+
 ## What is simulated
 
 The identity and key service is simulated (`sre_agent/world.py`). No real identity provider, cloud
 account or secret is touched. The health check is simulated too: it confirms the service holds the
 new key and that the key is live. Orbital Pizza, its people and its services are fictional and come
-from the starter. The approval is whoever types `approve` in the chat; nothing checks that it is
+from the starter. The approval is whoever types `approve` in the chat. Nothing checks that it is
 the manager.
+
+What is real: the Diagrid workflow with its retries, timers and approval wait, the key-value store
+the key service writes to, the Relate graph and its queries, the CrewAI agent and its model call,
+and the interruptions. The crash switch really ends the process and Nasiko really starts a new
+pod.
 
 ## What was built today, and what came from the starter
 
@@ -217,14 +352,15 @@ Built during the event:
 - `sre_agent/access.py` and the `exposure_map` tool: the permission queries
 - `sre_agent/memory.py`: the incident's edges in the graph
 - `sre_agent/compare.py`: the careless responders
-- `board/`: the status board (one page and a small local server that reads the key service)
 - roles, credentials, shared keys and data assets in `data/seed/entities.json` and `build_graph.py`
+- `board/`: the status board (one page and a small local server that reads the key service)
 - `tests/test_revokegraph.py` and `tests/test_kill_everywhere.py`
 - a fix to the starter's `graph-build`, which appended to the old graph file when run twice
 
 ## Limits
 
-- One incident at a time, and one person per incident.
+- One incident at a time, and one person per incident. There is one agent in this system. The
+  parent is a workflow, not a second agent.
 - The graph memory is a view of the key service's record. If the two ever disagree, the key
   service is right.
 - If the pod is killed while the agent is still doing triage, that model call waits for the next
