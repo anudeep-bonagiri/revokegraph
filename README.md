@@ -23,7 +23,7 @@ A kill during one rotation, handled three ways (`uv run compare`, offline, takes
 | Careless B | is killed after the first move, assumes the rest are done, and forces the old key to retire | `checkout-api` and `payments-gateway` go down |
 | RevokeGraph | sends the one interrupted step again, and the key service applies it once | One live key, every service moved, old key retired |
 
-Demo video: _link to be added_
+Demo video (4 minutes, captions, no sound): https://revokegraph.vercel.app/demo.mp4
 
 Status board: `node board/local.js .env`, then open http://127.0.0.1:8793. It reads the key
 service every two seconds and shows each service moving to the new key. A public copy with a
