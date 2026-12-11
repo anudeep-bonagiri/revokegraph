@@ -77,6 +77,9 @@ later and the run finished with no one typing. The run sent 22 requests to the k
 applied. One got a 503 and was retried. One was sent again after the restart and was answered from
 the record. Nothing was applied twice. The run id was the same before and after the kill:
 `sre-ses_3e68bf2094884484a292528dac83f7f8-te8c96eda62be4ab0ae41e4fb9856814fsfa8f9d110b7244c3f01-cea65266`.
+A second run at 2:31 PM killed the pod right after the replacement key was created. No second key
+was made, and the new pod rebuilt the incident's 7 graph edges from the key service's record when
+it started.
 
 ## The recovery test
 
