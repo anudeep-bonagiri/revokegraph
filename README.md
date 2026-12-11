@@ -26,7 +26,8 @@ A kill during one rotation, handled three ways (`uv run compare`, offline, takes
 Demo video (4 minutes, captions, no sound): https://revokegraph.vercel.app/demo.mp4
 
 Status board: `node board/local.js .env`, then open http://127.0.0.1:8793. It reads the key
-service every two seconds and shows each service moving to the new key. A public copy with a
+service every two seconds and draws the people, keys and services as a map: red is what the
+stolen account can still use, black is on a replacement key. A public copy that replays a
 recorded run is at https://revokegraph.vercel.app.
 
 Built at Durable Agents Hack Day (HackerSquad, San Francisco, December 11 2026) with CrewAI,
