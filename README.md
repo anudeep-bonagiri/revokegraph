@@ -33,9 +33,10 @@ recover make it worse (`uv run compare`, offline, two seconds):
 
 ## Measured on the deployed agent
 
-Seven interruptions on the agent running on Nasiko, December 11 2026, Pacific time. Every run
-finished under the same Diagrid workflow id it started with. In every one the key service
-recorded **0 writes applied more than once**.
+Seven interruptions, December 11 2026, Pacific time. Six hit the agent running on Nasiko. In the
+seventh a laptop worker was killed and the Nasiko pod finished the run. Every run finished under
+the same Diagrid workflow id it started with. In every one the key service recorded **0 writes
+applied more than once**.
 
 | # | Time | Interrupted | Worker gone for | What the record shows |
 |---|---|---|---|---|
