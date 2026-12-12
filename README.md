@@ -3,7 +3,7 @@
 **A breach-response agent that finishes a credential rotation with every write applied once,
 however many times the agent is killed in the middle.**
 
-Demo video (4 minutes, captions, no sound): https://revokegraph.vercel.app/demo.mp4
+Demo video (5 minutes, narrated): https://revokegraph.vercel.app/demo.mp4
 Status board (replays a real recorded run): https://revokegraph.vercel.app
 
 Built at Durable Agents Hack Day (HackerSquad, San Francisco, December 11 2026) with Diagrid
@@ -65,7 +65,7 @@ with a small stand-in for Diagrid's replay.
 
 | Question | Where |
 |---|---|
-| Was it interrupted in the middle of a side effect, and did anything happen twice? | The table above, the video from 1:36 (the kill is at 1:53), [The recovery test](#the-recovery-test) |
+| Was it interrupted in the middle of a side effect, and did anything happen twice? | The table above, the video from 3:03 (the kill is at 3:20), [The recovery test](#the-recovery-test) |
 | Who is it for and what does failure cost? | [The problem](#the-problem) |
 | Does graph state persist across the interruption? | [The graph](#the-graph), and the graph section of the `status` report |
 | Does it pause for a person and resume the same run? | Phase 2 in [One run](#one-run-start-to-finish), run 6 above |
