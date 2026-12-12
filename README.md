@@ -16,6 +16,10 @@ to be replaced in every service that holds it, in the right order. That is the p
 get done. GitGuardian retested the leaked secrets it had confirmed valid in 2022 and found more
 than 64% still valid in January 2026
 ([State of Secrets Sprawl 2026](https://blog.gitguardian.com/the-state-of-secrets-sprawl-2026/)).
+IBM's 2024 Cost of a Data Breach Report found stolen or compromised credentials were the most
+common way in, at 16% of breaches, and those breaches took the longest to identify and contain,
+nearly 10 months. The average breach in that report cost $4.88 million
+([IBM, July 2024](https://newsroom.ibm.com/2024-07-30-ibm-report-escalating-data-breach-disruption-pushes-costs-to-new-highs)).
 
 For the one phished engineer in this demo that is 2 shared keys, 5 services and 20 writes that
 have to happen in order. A rotation that dies halfway is worse than none, and the obvious ways to
@@ -29,7 +33,7 @@ recover make it worse (`uv run compare`, offline, two seconds):
 
 ## Measured on the deployed agent
 
-Six interruptions on the agent running on Nasiko, December 11 2026, Pacific time. Every run
+Seven interruptions on the agent running on Nasiko, December 11 2026, Pacific time. Every run
 finished under the same Diagrid workflow id it started with. In every one the key service
 recorded **0 writes applied more than once**.
 
@@ -41,9 +45,13 @@ recorded **0 writes applied more than once**.
 | 4 | 2:47 PM | same point as run 1. This is the run in the video | 49 s | `push payments-gateway`: sent 2, applied 1 |
 | 5 | 2:53 PM | same point, and Nasiko did not restart the pod | 9 min 19 s | resumed 17 s after a manual `nasiko restart`. Sent 2, applied 1 |
 | 6 | 3:05 PM | pod restarted during the model's triage call, and again while waiting for approval | n/a | the 90 s timer fired and the default order was used. The approval wait survived the second restart and then took the decision |
+| 7 | 4:21 PM | the rotation was running on a laptop worker, which was killed from outside with `kill -9` after the first service move | 72 s | the pod on Nasiko, a different machine, resumed at `verify notifications-svc`. Sent 2, applied 1. 22 requests, 20 applied |
 
 Runs 1 to 5 used the crash switch, which ends the process with `os._exit(1)` right after the key
-service answered. Run 6 was an outside `nasiko restart`.
+service answered. Run 6 was an outside `nasiko restart`. Run 7 was an outside `kill -9` at a moment
+nobody chose: it landed after the key service applied a health check and before Diagrid recorded
+it. That run was started and approved from a laptop with the model step switched off, and it was
+finished by the pod on Nasiko under the same id, `sre-cli_a7b43f51-070ff8fe`.
 
 Run 1's id, the same before and after the kill:
 `sre-ses_3e68bf2094884484a292528dac83f7f8-te8c96eda62be4ab0ae41e4fb9856814fsfa8f9d110b7244c3f01-cea65266`.
@@ -180,7 +188,8 @@ What each kind of interruption does:
 | The kill lands | Diagrid | Key service | Shown by |
 |---|---|---|---|
 | before the write reached the key service | runs the step again | sees it for the first time, applies it | offline test, 20 kill points |
-| after the write was applied, before Diagrid recorded it | runs the step again | same request id, answers from its record | runs 1 to 5, offline test, 20 kill points |
+| after the write was applied, before Diagrid recorded it | runs the step again | same request id, answers from its record | runs 1 to 5 and 7, offline test, 20 kill points |
+| and the next worker is on another machine | runs the step again there | same request id, answers from its record | run 7 |
 | on the 503, or between the 503 and its retry | retries with backoff | applies it once | offline test, 2 kill points, and every run |
 | while waiting for approval | keeps the wait | nothing | run 6 |
 | during the model's triage call | the 90 s timer wins | nothing | run 6 |
