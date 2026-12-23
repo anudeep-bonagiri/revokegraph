@@ -5,8 +5,8 @@
   "url": "http://localhost:8000/",
   "preferredTransport": "JSONRPC",
   "provider": {
-    "organization": "Hackathon Starter",
-    "url": "https://github.com/"
+    "organization": "RevokeGraph",
+    "url": "https://github.com/anudeep-bonagiri/revokegraph"
   },
   "version": "0.5.2",
   "capabilities": {
