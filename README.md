@@ -94,7 +94,7 @@ The choices behind that:
 - **Access is a graph question.** Bram has no direct grant on either key. He reaches both through a
   role that includes another role, which one Cypher pattern finds:
   `(:Person)-[:HAS_ROLE]->()-[:INCLUDES*0..3]->()-[:CAN_READ]->(:SharedKey)`.
-- **The old key goes last.** The lowest-tier service moves first. If any service fails its check, the rest stay
+- **The old key goes last.** The least critical service moves first. If any service fails its check, the rest stay
   on the key that works and the old key is not retired.
 - **The report comes from the key service's own log**, not from what the agent says it did.
 
