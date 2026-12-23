@@ -33,6 +33,7 @@ def incident_workflow(ctx, inp):
         for s in k["services"]:                      # lowest tier first
             yield _call(ctx, run, "push", s["id"], f"push:{k['id']}:{s['id']}", version=minted["version"])
             check = yield _call(ctx, run, "verify", s["id"], f"verify:{k['id']}:{s['id']}")
+            if not check["ok"]: break                # the rest stay on the key that works
         if all_healthy:
             yield _call(ctx, run, "retire", k["id"], f"retire:{k['id']}")
     return (yield ctx.call_activity("final_report", input=done))
@@ -61,7 +62,7 @@ Design choices that matter for recovery:
 
 Diagrid runs a step again when the process died before its result was recorded. That is the
 dangerous window: the outside world has changed and the workflow does not know it yet. So every
-write carries a request id that is the same on every attempt:
+write carries an idempotency key that is the same on every attempt:
 
 ```
 <workflow instance id>:<step>:<target>
@@ -69,7 +70,7 @@ write carries a request id that is the same on every attempt:
 sre-ses_...-cea65266:push:key-stripe-prod:svc-payments
 ```
 
-The key service (`sre_agent/world.py`) keeps the first answer for each request id. A repeat
+The key service (`sre_agent/world.py`) keeps the first answer for each idempotency key. A repeat
 changes nothing, gets the first answer back, and is logged as answered from the record:
 
 ```python
@@ -89,9 +90,9 @@ What each kind of interruption does:
 | The kill lands | Diagrid | Key service | Shown by |
 |---|---|---|---|
 | before the write reached the key service | runs the step again | sees it for the first time, applies it | offline test, 20 kill points |
-| after the write was applied, before Diagrid recorded it | runs the step again | same request id, answers from its record | runs 1 to 5 and 7, offline test, 20 kill points |
-| and the next worker is on another machine | runs the step again there | same request id, answers from its record | run 7 |
-| on the 503, or between the 503 and its retry | retries with backoff | applies it once | offline test, 2 kill points, and every run |
+| after the write was applied, before Diagrid recorded it | runs the step again | same idempotency key, answers from its record | runs 1 to 5 and 7, offline test, 20 kill points |
+| and the next worker is on another machine | runs the step again there | same idempotency key, answers from its record | run 7 |
+| on the 503, or between the 503 and its retry | retries with backoff | applies it once | offline test, and every run |
 | while waiting for approval | keeps the wait | nothing | run 6 |
 | during the model's triage call | the 90 s timer wins | nothing | run 6 |
 | and no pod comes back | the run waits for a worker | nothing | run 5, 9 min 19 s |

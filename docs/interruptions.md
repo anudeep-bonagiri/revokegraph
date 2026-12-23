@@ -35,9 +35,13 @@ RECOVERY: resuming incident=sre-ses_9476...-b021ae3b at step [mint key-stripe-pr
 ```
 
 Offline, `uv run pytest -q tests/test_kill_everywhere.py` kills the run at each of its 20 write
-steps, once before and once after the key service applied the step, plus two kills around the
-503. 42 of 42 end correctly and nothing is applied twice. It drives the real workflow function
+steps, once before and once after the key service applied the step, and once between the 503 and
+its retry. All 41 end correctly and nothing is applied twice. It drives the real workflow function
 with a small stand-in for Diagrid's replay.
+
+These runs used commit [`c56012f`](https://github.com/anudeep-bonagiri/revokegraph/tree/c56012f). Later commits
+fixed how the agent handles a failed health check and a failed store read. They have offline tests, and
+the live runs have not been repeated on them.
 
 ## The recovery test
 
@@ -60,6 +64,6 @@ What to look for afterwards:
 Offline, with no accounts:
 
 ```bash
-uv run pytest -q tests/test_kill_everywhere.py     # 42 kill points, 0 applied twice
+uv run pytest -q tests/test_kill_everywhere.py     # 41 kill points, 0 applied twice
 uv run compare                                     # the careless responders next to RevokeGraph
 ```
