@@ -49,6 +49,10 @@ class _FileStore:
         self.path = Path(path)
         self._lock = threading.Lock()
 
+    def read(self) -> dict:
+        with self._lock:
+            return json.loads(self.path.read_text()) if self.path.exists() else initial()
+
     def txn(self, fn: Callable[[dict], Any]) -> Any:
         with self._lock:
             doc = json.loads(self.path.read_text()) if self.path.exists() else None
@@ -79,14 +83,28 @@ class _DaprStore:
         except urllib.error.HTTPError as e:
             return e.code, e.read(), None
 
+    def _get(self) -> tuple[dict, str | None]:
+        """The stored document and its ETag. Only "no such key" means a fresh start: any other
+        answer must not be mistaken for an empty store, or the next write would erase the record."""
+        for attempt in range(6):
+            status, raw, etag = self._call("GET", f"{self.base}/{DOC_KEY}")
+            if status == 200 and raw:
+                return json.loads(raw), etag
+            if status in (200, 204):
+                return initial(), None
+            if status != 429 and status < 500:
+                break
+            time.sleep(0.5 * (attempt + 1))
+        raise RuntimeError(f"key-value store read failed: HTTP {status} {raw[:200]!r}")
+
+    def read(self) -> dict:
+        with self._lock:
+            return self._get()[0]
+
     def txn(self, fn: Callable[[dict], Any]) -> Any:
         with self._lock:
-            for attempt in range(6):
-                status, raw, etag = self._call("GET", f"{self.base}/{DOC_KEY}")
-                if status >= 500:
-                    time.sleep(0.5 * (attempt + 1))
-                    continue
-                doc = json.loads(raw) if status == 200 and raw else initial()
+            for _ in range(6):
+                doc, etag = self._get()
                 out = fn(doc)
                 item: dict[str, Any] = {"key": DOC_KEY, "value": doc}
                 if etag:
@@ -240,7 +258,7 @@ def act(op: str, target: str, idem: str, run: str, **a: Any) -> dict:
 
 
 def snapshot() -> dict:
-    return store().txn(lambda doc: json.loads(json.dumps(doc)))
+    return store().read()
 
 
 def set_incident(incident: dict | None) -> None:
