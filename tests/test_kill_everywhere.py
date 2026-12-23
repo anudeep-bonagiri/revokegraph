@@ -218,3 +218,19 @@ def test_kill_between_the_checkout_503_and_its_retry(ks, k):
     doc = kill_and_restart(k, "backoff")
     idem = STEPS[k - 1]["idem"]
     assert [r["outcome"] for r in doc["requests"] if r["idem"] == idem] == ["503", "applied"]
+
+
+def test_a_failed_health_check_is_not_reported_as_rotated(ks, monkeypatch):
+    """One service fails its check: the old key stays, and the report says the rotation is unfinished."""
+    real = world._apply
+
+    def failing(doc, op, target, a, run):
+        return {"service": target, "ok": False} if (op, target) == ("verify", "svc-payments") else real(doc, op, target, a, run)
+
+    monkeypatch.setattr(world, "_apply", failing)
+    world.set_incident({"run": RUN, "person": PERSON, "status": "running"})
+    text = play(Runtime(), [], None)["final_response"]
+    doc = world.snapshot()
+    assert doc["keys"]["key-stripe-prod"]["versions"]["v1"]["status"] == "COMPROMISED"  # not retired
+    assert "rotation NOT finished" in text and "shared keys rotated" not in text
+    assert doc["incident"]["status"] == "incomplete"

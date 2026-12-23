@@ -75,7 +75,7 @@ def test_retire_is_refused_while_a_service_still_holds_the_key(ks):
 def _end_state(fn):
     fn(stripe())
     doc = world.snapshot()
-    return doc, dict((text.split(":")[-1].strip() if False else text, ok) for ok, text in world.checks(doc, "p-bram", ["key-stripe-prod"]))
+    return doc, {text: ok for ok, text in world.checks(doc, "p-bram", ["key-stripe-prod"])}
 
 
 def test_careless_restart_leaves_two_live_keys(ks):
