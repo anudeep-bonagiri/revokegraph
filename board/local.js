@@ -16,7 +16,7 @@ if (envFile) {
     if (m) env[m[1]] = m[2].trim().replace(/^["']|["']$/g, "");
   }
 }
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".json": "application/json" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg" };
 let cache = null, cachedAt = 0, inflight = null, lastAsk = 0;
 // One read at a time. A failed or slow read never replaces a good answer, so the
 // board keeps showing the last state it saw on a bad network.
