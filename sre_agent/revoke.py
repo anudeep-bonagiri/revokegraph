@@ -11,7 +11,7 @@ One incident is ONE durable workflow on Diagrid, in three phases:
   3. Rotate    plain code, no model. Per key: create ONE replacement, move the
                services one at a time (retrying a transient 503 with backoff),
                health-check each, and retire the old key only when every
-               service is healthy.
+               service is healthy. A failed check stops that key there.
 
 Every write to the key service carries the idempotency key
 `<workflow instance id>:<step>:<target>`. Diagrid runs an activity again when
@@ -239,6 +239,8 @@ def incident_workflow(ctx: DaprWorkflowContext, inp: dict):
             check = yield _call(ctx, run, "verify", s["id"], f"verify:{k['id']}:{s['id']}", key=k["id"], version=new)
             healthy = healthy and bool(check.get("ok"))
             steps += 2
+            if not healthy:
+                break  # leave the other services on the key that works, and the old key in place
         if healthy:
             status("3 rotate", key=k["name"], step=f"retire {k['version']}")
             yield _call(ctx, run, "retire", k["id"], f"retire:{k['id']}", version=k["version"])
@@ -352,7 +354,7 @@ def parse(prompt: str) -> tuple[str, str] | None:
         return "status", low
     if first == "reset":
         return "reset", low
-    if first == "alert" or any(w in low for w in ("phish", "compromised", "breach")):
+    if first == "alert" or (not low.endswith("?") and any(w in low for w in ("phish", "compromised", "breach"))):
         return "alert", prompt
     return None
 
@@ -432,6 +434,16 @@ async def handle(agent: Any, cmd: tuple[str, str], session_id: str, traceparent:
             status, cs, st = await _state(agent, inc["run"])
             if status in ("RUNNING", "PENDING"):
                 return "An incident is already open.\n\n" + await _status_text(agent, inc)
+            unfinished = status in ("FAILED", "TERMINATED")
+        else:
+            unfinished = bool(inc) and inc.get("status") == "incomplete"
+        if unfinished:
+            # A new run would create another replacement key and lose track of the last one.
+            return (
+                f"The last rotation did not finish (run `{inc['run']}`), so a replacement key may still be live. "
+                "Finish or undo it by hand before opening a new incident. In this simulation, `reset` does that.\n\n"
+                + world.state_table(doc)
+            )
         person = access.find_person(text)
         if not person:
             return "I couldn't match that alert to a person in the graph. Name them, for example: `alert: Bram Lindqvist was phished`."
