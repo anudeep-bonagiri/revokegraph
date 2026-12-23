@@ -136,10 +136,13 @@ def final_report(ctx: WorkflowActivityContext, inp: dict) -> str:
     _note_resumed(ctx.workflow_id, "final report")
     doc = world.snapshot()
     run = inp["run"]
-    text = report(doc, run, inp["person"], inp["key_ids"], inp.get("outcome", "converged"), inp.get("approved_by"))
+    outcome = inp.get("outcome", "converged")
+    if outcome == "converged" and not all(ok for ok, _ in world.checks(doc, inp["person"]["id"], inp["key_ids"])):
+        outcome = "incomplete"  # a service failed its check, so its old key was left in place
+    text = report(doc, run, inp["person"], inp["key_ids"], outcome, inp.get("approved_by"))
     inc = doc.get("incident") or {}
     if inc.get("run") == run:
-        world.set_incident({**inc, "status": inp.get("outcome", "converged")})
+        world.set_incident({**inc, "status": outcome})
     return text
 
 
@@ -264,6 +267,7 @@ def report(doc: dict, run: str, person: dict, key_ids: list[str], outcome: str, 
     double = [g for g in rows if g["applied"] > 1]
     head = {
         "converged": f"## {person['name']}: contained, shared keys rotated",
+        "incomplete": f"## {person['name']}: contained, rotation NOT finished. See the failed checks below",
         "denied": f"## {person['name']}: contained, rotation NOT approved",
     }.get(outcome, f"## {person['name']}: {outcome}")
     lines = [head, "", "**End state, read back from the key service (simulated)**"]
