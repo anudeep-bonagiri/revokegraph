@@ -153,5 +153,5 @@ incident. [See everything we changed](https://github.com/anudeep-bonagiri/revoke
 
 ## Team
 
-[Anudeep Bonagiri](https://github.com/anudeep-bonagiri), Sailaxman Koppula and
-[Shrithik Senthilkumar](https://github.com/shrithik2007).
+[Anudeep Bonagiri](https://github.com/anudeep-bonagiri), Sailaxman Koppula,
+[Shrithik Senthilkumar](https://github.com/shrithik2007) and [Steven Ortega](https://github.com/Jynx-hub).
